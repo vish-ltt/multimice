@@ -39,7 +39,7 @@ def decode(frame: bytes) -> tuple[int, bytes]:
     if kind == 1:
         try:
             obj = json.loads(payload)
-            if not isinstance(obj.get("fingerprint"), str) or not isinstance(obj.get("device_name"), str):
+            if not isinstance(obj, dict):
                 raise ValueError()
         except (UnicodeDecodeError, json.JSONDecodeError, AttributeError, ValueError) as exc:
             raise ProtocolError("invalid HELLO") from exc

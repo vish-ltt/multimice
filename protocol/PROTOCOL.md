@@ -4,7 +4,7 @@ All traffic uses TLS 1.3 over TCP port 47800. TCP reads are streamed: a receiver
 
 | Type | Name | Payload |
 |---:|---|---|
-| 1 | HELLO | UTF-8 JSON object `{\"fingerprint\":string,\"device_name\":string}` |
+| 1 | HELLO | UTF-8 JSON. Phone begins with `{\"state\":\"hello\",\"device_name\":string,\"pairing_code\":string,\"fingerprint\":hex SHA-256 of DER certificate,\"client_certificate\":base64 DER}`. Laptop replies `{\"state\":\"challenge\",\"nonce\":base64}`. Phone signs nonce with the certificate private key and replies `{\"state\":\"proof\",\"fingerprint\":string,\"signature\":base64 ECDSA/SHA-256}`. |
 | 2 | HEARTBEAT | empty; sent every 500 ms |
 | 3 | MOVE | `dx:i16 BE, dy:i16 BE` |
 | 4 | BUTTON | `button:u8 (0 left,1 right), pressed:u8 (0/1)` |
@@ -12,4 +12,4 @@ All traffic uses TLS 1.3 over TCP port 47800. TCP reads are streamed: a receiver
 | 6 | TEXT | `utterance_id:u64 BE, text:UTF-8` |
 | 8 | ACK | `utterance_id:u64 BE` |
 
-Peers expire after 2 seconds without a frame. Disconnect releases every held button. TEXT IDs are applied at most once; ACK is sent for accepted and duplicate IDs. Pairing uses a six-digit one-time code and then pins both certificate fingerprints. A peer not on the pin allowlist is rejected before control messages are accepted.
+Peers expire after 2 seconds without a frame. Disconnect releases every held button. TEXT IDs are applied at most once for the server process's last 100 IDs; ACK is sent for accepted and duplicate IDs. Pairing uses a six-digit one-time code and a signed challenge proving possession of the phone's Android Keystore certificate key. Both sides pin certificate SHA-256 fingerprints. On the phone, the laptop's self-signed TLS certificate is stored only after the code handshake and client proof receive ACK. A peer not on the pin allowlist is rejected before control messages are accepted. Five failed pairing/proof attempts from one source address pause further attempts from that address for 60 seconds.

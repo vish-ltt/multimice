@@ -1,10 +1,23 @@
 # Installation
 
-No APK or Windows package is available yet. The workflow files are prepared but cannot be pushed from this environment because GitHub rejected repository write calls. See the root `REPORT.md`.
+The current GitHub Actions artifacts were built before the phone-link implementation in this workspace. Do not use those earlier artifacts to test this implementation. New artifacts require the changes to be pushed and both workflows to pass.
 
-When a release APK is produced, allow installs from unknown sources for the app used to open it, install it, then grant camera, microphone and nearby-devices permissions when prompted. Open multimice, enter the six-digit code shown by the laptop and approve the certificate fingerprint pairing. Keep both devices on the same non-isolated local network.
+## Laptop
 
-When the Windows installer is produced, run it and allow its private-network TCP 47800 firewall rule. If Windows SmartScreen warns that the installer is unsigned, verify that it came from this repository's Actions artifact before choosing to run it. Start multimice on the laptop, then enter its six-digit pairing code on the phone and confirm the certificate fingerprint.
+1. Install and run the Windows package built from the latest passing workflow.
+2. In a terminal, run `multimice.exe start` (or `multimice.exe start --port 47800`). The app prints the laptop LAN IP, port and a six-digit code valid for ten minutes.
+3. Keep the terminal running. Allow the private-network firewall rule for TCP port 47800 if Windows asks.
+
+## Android
+
+1. Allow installs from unknown sources for the app used to open the APK and install `multimice-debug.apk`.
+2. Grant nearby devices/network, camera and microphone permissions when Android prompts. The current trackpad path does not start the webcam or microphone.
+3. In Pair, enter the laptop IP, port 47800 and code shown by `multimice.exe start`, then tap Pair and connect.
+4. After the pairing handshake succeeds, use Trackpad: drag to move, tap for left click, and drag with two fingers to scroll.
+
+The phone stores the laptop's TLS certificate fingerprint after successful pairing and rejects a changed pin. The laptop pins the phone certificate and requires a signed challenge on later connections. Keep both devices on a local network that does not isolate clients.
+
+When the Windows installer is produced, run it and allow its private-network TCP 47800 firewall rule. If Windows SmartScreen warns that the installer is unsigned, verify that it came from this repository's Actions artifact before choosing to run it.
 
 ## Known risks
 

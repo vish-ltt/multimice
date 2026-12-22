@@ -16,3 +16,5 @@ GitHub repository verified through the connected GitHub app: `https://github.com
 | Android libraries | exact direct versions in app build file | Gradle dependency resolution | Gradle unavailable; no generated lockfile |
 
 Local build tools missing from PATH: Python interpreter, Java/keytool, Gradle and Git. The Python launcher resolves to a nonfunctional WindowsApps alias. Workflow versions remain unverified until Actions runs.
+
+For the phone-link follow-up, the GitHub connector confirmed remote main at `c6578771155881ab55696fbc4c900b3fcbacbfed`; baseline run 51045544455 (Windows) and 51045544435 (Android) succeeded before the new code. GitHub write endpoints returned 403 and local network DNS for github.com failed, so no commit or post-change Actions run exists.

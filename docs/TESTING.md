@@ -1,5 +1,5 @@
 # Testing
 
-Run Python tests with `python -m unittest discover -s tests` from `agent-windows` after installing the pinned requirements. Build Android with `gradle testDebugUnitTest assembleDebug` from `android-app`. The protocol fixture directory is shared by both implementations. Device checks require an actual Windows webcam, Android phone and LAN with client isolation disabled.
+Run Windows tests with `python -m pytest -q` from `agent-windows` after installing `requirements.txt`. Tests exercise code persistence/expiry, malformed frames, TLS loopback pairing, wrong-code rejection, client certificate proof, text replay suppression, and held-button release after heartbeat expiry. The injector is mocked in tests. Run Android unit tests with `./gradlew testDebugUnitTest` from `android-app`; those tests consume the same binary protocol fixtures and cover trackpad mapping.
 
-No test or build has run in this environment because Python, Java, Gradle and Git executables are unavailable. See `docs/evidence/ENVIRONMENT_CHECK.txt`.
+The new tests and Android build have not run because the local runtimes are unavailable and the repository write path is blocked, preventing GitHub Actions from receiving this code. See `docs/evidence/ENVIRONMENT_CHECK.txt`.

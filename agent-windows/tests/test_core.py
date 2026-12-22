@@ -4,6 +4,7 @@ from pathlib import Path
 from multimice.protocol import ProtocolError, decode, encode
 from multimice.edge import EdgeHandoff
 from multimice.smoothing import OneEuro
+from multimice.inject import Injector
 
 class CoreTests(unittest.TestCase):
     def test_roundtrip(self):
@@ -28,5 +29,12 @@ class CoreTests(unittest.TestCase):
         f = OneEuro(min_cutoff=1, beta=0, derivative_cutoff=1)
         self.assertEqual(f.filter(0, 0), 0)
         self.assertAlmostEqual(f.filter(1, 1), 1 / (1 + 1 / (2 * 3.141592653589793)), places=7)
+    def test_kill_switch_releases_held_buttons(self):
+        injector = Injector(sender=lambda items: None)
+        injector.button(0, True)
+        self.assertEqual(injector._held, {0})
+        self.assertFalse(injector.toggle())
+        self.assertEqual(injector._held, set())
+        self.assertTrue(injector.toggle())
 
 if __name__ == "__main__": unittest.main()

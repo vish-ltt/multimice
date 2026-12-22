@@ -6,3 +6,10 @@ Observed using PowerShell Get-Command in the project environment on 2026-12-22:
 - `gradle testDebugUnitTest assembleDebug` from `android-app` was attempted and failed because `gradle` is not recognized.
 
 Consequence: no tests, build, package installation, Git commit, artifact signing or SHA256 verification could run in this session.
+
+Phone-link task follow-up:
+- GitHub main was read through the connected GitHub app at c6578771155881ab55696fbc4c900b3fcbacbfed. Baseline Actions run 51045544455 (Windows) and 51045544435 (Android) succeeded before these changes.
+- GitHub write operations for code changes returned HTTP 403 `Resource not accessible by integration`.
+- `git ls-remote --heads https://github.com/vish-ltt/multimice.git main` via the installed Git executable failed because github.com did not resolve in the local environment.
+- `python -m pytest -q` in agent-windows failed before test collection because the WindowsApps python.exe could not be launched.
+- Browser access to GitHub could not acquire network approval; no browser/network access workaround was used.

@@ -5,7 +5,11 @@ from PyInstaller.utils.hooks import collect_all
 # SPECPATH is the folder that contains this spec file (agent-windows/).
 AGENT_DIR = Path(SPECPATH).resolve()
 
-datas, binaries, hiddenimports = collect_all("mediapipe")
+md_datas, md_binaries, md_hidden = collect_all("mediapipe")
+crypto_datas, crypto_binaries, crypto_hidden = collect_all("cryptography")
+datas = md_datas + crypto_datas
+binaries = md_binaries + crypto_binaries
+hiddenimports = md_hidden + crypto_hidden
 
 a = Analysis(
     [str(AGENT_DIR / "main.py")],

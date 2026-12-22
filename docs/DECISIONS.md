@@ -12,3 +12,5 @@
 - Android release signing reads the four GitHub Actions secrets and writes the decoded JKS only in the runner temp directory.
 - Pin pytest 8.3.4 and Pillow 11.0.0 for Windows tests and CI-generated ICO packaging.
 - Build Windows packaging from `agent-windows/multimice.spec` and `installer/multimice.iss`; installer firewall scope is private profile, TCP 47800, with uninstall removal.
+- Phone identity uses an Android Keystore self-signed X.509 certificate and signed server nonce inside the TLS 1.3 channel; this permits the laptop to pin a client identity on first pairing without accepting unauthenticated follow-up sessions.
+- Limit failed pairing and proof attempts to five per source address before a 60-second pause to reduce online guessing of the six-digit code.
