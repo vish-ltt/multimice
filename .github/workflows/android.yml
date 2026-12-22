@@ -1,0 +1,82 @@
+name: Android APKs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+      - name: Create Gradle wrapper
+        working-directory: android-app
+        run: gradle wrapper --gradle-version 8.9 --distribution-type bin
+      - name: Run Android unit tests
+        working-directory: android-app
+        run: ./gradlew testDebugUnitTest
+      - name: Build debug APK
+        working-directory: android-app
+        run: ./gradlew assembleDebug
+      - name: Stage debug APK and detect signing secrets
+        id: signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/android-artifacts"
+          cp android-app/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/android-artifacts/multimice-debug.apk"
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEY_PASSWORD" ]]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/multimice-release.jks"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "BLOCKED: missing signing secrets" > "$RUNNER_TEMP/android-artifacts/REPORT.md"
+            echo "Android release: BLOCKED: missing signing secrets" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Build signed release APK
+        if: steps.signing.outputs.release == 'true'
+        working-directory: android-app
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/multimice-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease
+      - name: Verify and stage release APK
+        if: steps.signing.outputs.release == 'true'
+        shell: bash
+        run: |
+          cp android-app/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/android-artifacts/multimice-release.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/android-artifacts/multimice-release.apk" | tee "$RUNNER_TEMP/android-artifacts/apksigner-verification.txt"
+      - name: Create checksums
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/android-artifacts"
+          sha256sum multimice-*.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apks
+          path: ${{ runner.temp }}/android-artifacts/*
+          if-no-files-found: error
+          retention-days: 30

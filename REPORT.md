@@ -1,42 +1,40 @@
-# Build report
+# multimice build report
 
-## GitHub Actions artifact build attempt
+## GitHub repository verification
 
 | Step | Status | Evidence |
 |---|---|---|
-| Repository prerequisite | BLOCKED: no remote | The project folder has no `.git` directory; `git` and `gh` are unavailable. The connected GitHub account lists no accessible repositories. Per the supplied instructions, stopped without creating a repository or workflow. |
-| Android and Windows workflows | BLOCKED | Not created or run because the repository prerequisite failed. |
-| Artifact download and hashes | BLOCKED | No workflow artifacts exist; the prior APK and Windows installer outputs remain absent. |
+| Repository URL and branch | PASSED | GitHub repository metadata confirms `https://github.com/vish-ltt/multimice.git`, default branch `main`; branch head at inspection: `2605c90eaac107e864ab1fb0978d3d79e4e0b662` (`Initial multimice scaffold`). |
+| Tracked signing material | PASSED | Recursive tree at the inspected main head contained no `secrets/` path, `.jks`, or `.keystore` file. |
+| Commit CI workflow changes | BLOCKED | GitHub app write calls for Git data trees and contents returned 403 `Resource not accessible by integration`; no local Git/gh or `GITHUB_TOKEN` is available. CI files below are prepared in this workspace only. |
 
-Repository URL and default branch are unknown because no GitHub remote is configured and no accessible repository was returned by the GitHub connection.
+## CI and artifact status
 
-Status uses only observed evidence. No milestone is marked PASSED because no build or test executable was available in the environment.
-
-| Milestone | Status | Evidence / blocker |
+| Step | Status | Workflow URL / evidence |
 |---|---|---|
-| M0 Icons | BLOCKED | Source logo is retained as JPEG; transparent mouse-only extraction needs a reviewed mask because body and background are both white. No icon generator or previews produced. |
-| M1 Protocol | BLOCKED | Python and Kotlin codec scaffolds and shared positive/rejection fixtures exist. Python unittest invocation failed before collection because the WindowsApps Python alias cannot launch; JVM/Gradle is unavailable. |
-| M2 Link and pairing | BLOCKED | TLS helper and code verifier exist; mutual pin persistence and 1,000-frame loopback test are not implemented/run. |
-| M3 Gesture mouse | BLOCKED | Initial classifier and filter exist; MediaPipe capture loop, recorded landmark fixtures and debounce are missing. |
-| M4 Android app | BLOCKED | Compose screen/service/codec scaffolds exist. SpeechRecognizer, TLS transport, useful trackpad events and debug APK build are incomplete. |
-| M5 Handoff and kill switch | BLOCKED | Handoff state and kill-switch state modules exist; input integration, tests and latency measurement are absent. |
-| M6 Packaging | BLOCKED | No signed APK, PyInstaller executable, setup or uninstall script. Java, keytool, Python and Gradle unavailable. |
-| M7 Verification | BLOCKED | No tests/builds or hashes run; Git is unavailable, so required commit could not be made. |
+| Android workflow | BLOCKED | Local file: `.github/workflows/android.yml`; not pushed, no Actions run URL. |
+| Windows workflow | BLOCKED | Local file: `.github/workflows/windows.yml`; not pushed, no Actions run URL. |
+| Android APKs | BLOCKED | No runner artifact exists. Release signing secret availability is not visible through GitHub; the workflow will skip release and report `BLOCKED: missing signing secrets` unless all four secrets exist. |
+| Windows installer / fallback | BLOCKED | No runner artifact exists. |
+| SHA256 verification | BLOCKED | No artifact files are available in `outputs/`; no hashes claimed. |
+| Hardware behavior | PENDING DEVICE TEST | Webcam, phone pairing, microphone and real handoff require device testing. |
 
-## Tool versions
+## Prepared changes
 
-Python: unavailable (WindowsApps alias fails to launch). Java/keytool, Gradle and Git: not found. Dependency pins currently specified: MediaPipe 0.10.21, PyInstaller 6.11.1, Android Gradle Plugin 8.7.3, Kotlin 2.0.21. They were not downloaded or verified.
+- Android workflow sets up Temurin 17, Android 34/build tools 34, creates a Gradle 8.9 wrapper on the runner, runs unit tests, builds debug and conditionally signed release APKs, verifies release signing, and stages checksums.
+- Windows workflow installs pinned requirements, runs pytest, generates an ICO from the committed JPEG source, builds the PyInstaller spec, compiles the Inno Setup installer with firewall add/remove, smoke tests `127.0.0.1:47800`, and prepares a portable ZIP fallback.
 
-## Open risks
+## Tool versions and open risks
 
-- Android 13+ requires explicit permission approval for camera, microphone and nearby devices.
+CI is configured for `ubuntu-latest`/Temurin JDK 17/Gradle 8.9 and `windows-latest`/Python 3.11. No runner logs exist yet, so runner-resolved versions are unverified. MediaPipe 0.10.21, PyInstaller 6.11.1, pytest 8.3.4 and Pillow 11.0.0 are pinned.
+
+- Android 13+ requires explicit camera, microphone and nearby-devices permission approval.
 - Some routers and phone hotspots isolate clients and block phone-to-laptop traffic.
 - Android background limits can stop services on some phone brands.
 - MediaPipe accuracy depends on lighting and the webcam.
 - Dictation accuracy depends on the phone's speech recognizer.
-- Pairing pin enforcement and authenticated end-to-end transport are incomplete; do not use this scaffold as a secure remote input product.
-- No device testing, latency number or hand-recognition accuracy measurement is available.
+- Current product code remains a scaffold; build success alone will not establish secure pairing or correct control behavior.
 
-## Artifact status
+## Outputs
 
-`outputs/android/multimice-release.apk`, `outputs/android/multimice-debug.apk`, and a Windows package are absent. No `SHA256SUMS.txt` is emitted because there are no final artifacts to hash.
+`outputs/android/multimice-debug.apk`, signed release APK, Windows installer/ZIP, and `outputs/SHA256SUMS.txt` do not exist yet. No workflow run URLs or artifact sizes are available.

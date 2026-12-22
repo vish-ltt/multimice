@@ -8,3 +8,7 @@
 - The OneEuroFilter, Android user-interface-samples, deskflow, handy, freefall and gemini-cli repository URLs were not verified because Git and network/package tooling are unavailable. No code was copied from them.
 - The attached source is a JPEG. Preserve it byte-for-byte as `assets/source/multimice-logo.jpg`; an unchanged PNG source cannot be produced from the provided JPEG without re-encoding.
 - The small icon extraction is blocked because the provided logo has a white mouse body on a white background. Reliable transparency requires a separated source mark or a reviewed mask; threshold removal would erase the body.
+- Configure CI for ubuntu-latest with Temurin JDK 17, Android API/build-tools 34, Gradle 8.9, and windows-latest with Python 3.11. Generate the Gradle wrapper on the hosted runner because the scaffold lacks wrapper files.
+- Android release signing reads the four GitHub Actions secrets and writes the decoded JKS only in the runner temp directory.
+- Pin pytest 8.3.4 and Pillow 11.0.0 for Windows tests and CI-generated ICO packaging.
+- Build Windows packaging from `agent-windows/multimice.spec` and `installer/multimice.iss`; installer firewall scope is private profile, TCP 47800, with uninstall removal.
