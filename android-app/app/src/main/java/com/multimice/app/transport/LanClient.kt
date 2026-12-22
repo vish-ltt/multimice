@@ -1,14 +1,16 @@
 package com.multimice.app.transport
 
 import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import android.os.Handler
-import android.os.Looper
 import org.json.JSONObject
 import java.math.BigInteger
 import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -17,115 +19,211 @@ import java.security.SecureRandom
 import java.security.Signature
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.security.spec.ECGenParameterSpec
 import java.util.Calendar
-import javax.net.ssl.SSLContext
-import javax.net.ssl.X509TrustManager
-import javax.net.ssl.SSLSocket
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509TrustManager
+import javax.security.auth.x500.X500Principal
 
 class LanClient(context: Context, private val status: (String) -> Unit) {
-    private val app = context.applicationContext
-    private val prefs = app.getSharedPreferences("multimice-pairing", Context.MODE_PRIVATE)
-    private val executor = Executors.newSingleThreadExecutor()
+    private val prefs = context.applicationContext
+        .getSharedPreferences("multimice-pairing", Context.MODE_PRIVATE)
     private val mainHandler = Handler(Looper.getMainLooper())
-    @Volatile private var socket: SSLSocket? = null
-    @Volatile private var outputLock = Any()
-    @Volatile private var beats: ScheduledExecutorService? = null
+    private val outputLock = Any()
 
-    private fun setStatus(value: String) { mainHandler.post { status(value) } }
+    @Volatile private var generation = 0
+    @Volatile private var socket: SSLSocket? = null
+    @Volatile private var beats: ScheduledExecutorService? = null
+    @Volatile private var lastStage = "idle"
 
     fun connect(host: String, port: Int, code: String) {
-        executor.execute {
-            setStatus("Connecting…")
+        disconnect()
+        val session = generation
+        Thread {
             try {
-                connectBlocking(host.trim(), port, code.trim())
+                connectBlocking(session, host.trim(), port, code.trim())
+                if (session == generation) setStatus("Disconnected: laptop closed the connection")
+            } catch (e: SocketTimeoutException) {
+                fail(session, "no reply from the laptop")
             } catch (e: Exception) {
-                closeSocket()
-                setStatus("Disconnected: ${e.message ?: e.javaClass.simpleName}")
+                fail(session, "${e.javaClass.simpleName}: ${e.message ?: "connection closed"}")
             }
+        }.apply {
+            isDaemon = true
+            start()
         }
     }
 
-    private fun connectBlocking(host: String, port: Int, code: String) {
-        require(host.isNotBlank() && port in 1..65535 && code.matches(Regex("[0-9]{6}"))) { "Enter laptop IP, port, and six-digit code" }
+    fun disconnect() {
+        generation++
+        closeSocket()
+        setStatus("Disconnected")
+    }
+
+    fun move(dx: Int, dy: Int) = sendIfConnected(Protocol.move(dx, dy))
+
+    fun tap() {
+        sendIfConnected(Protocol.button(0, true))
+        sendIfConnected(Protocol.button(0, false))
+    }
+
+    fun scroll(amount: Int) {
+        if (amount != 0) sendIfConnected(Protocol.scroll(amount))
+    }
+
+    private fun connectBlocking(session: Int, host: String, port: Int, code: String) {
+        require(host.isNotBlank()) { "enter the laptop IP address" }
+        require(port in 1..65535) { "port must be between 1 and 65535" }
+        require(code.matches(Regex("[0-9]{6}"))) { "pairing code must be 6 digits" }
+
         val pinKey = "server:$host:$port"
         val pinned = prefs.getString(pinKey, null)
+
+        stage(session, "Step 1 of 5: opening connection to $host:$port")
         val trust = object : X509TrustManager {
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
             override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-                if (chain.isNullOrEmpty()) throw CertificateException("Laptop supplied no certificate")
-                if (pinned != null && certificateFingerprint(chain[0]) != pinned) throw CertificateException("Laptop certificate pin changed")
+                val leaf = chain?.firstOrNull() ?: throw CertificateException("laptop sent no certificate")
+                if (pinned != null && fingerprint(leaf) != pinned) {
+                    throw CertificateException("laptop certificate changed since pairing")
+                }
             }
         }
         val ssl = SSLContext.getInstance("TLSv1.3")
         ssl.init(null, arrayOf(trust), SecureRandom())
         val client = ssl.socketFactory.createSocket() as SSLSocket
+        socket = client
         client.enabledProtocols = arrayOf("TLSv1.3")
         client.connect(InetSocketAddress(host, port), 8000)
-        socket = client
         client.soTimeout = 10000
+
+        stage(session, "Step 2 of 5: TLS handshake")
         client.startHandshake()
-        val serverCertificate = client.session.peerCertificates[0] as X509Certificate
-        serverCertificate.checkValidity()
-        val serverFingerprint = certificateFingerprint(serverCertificate)
-        if (pinned != null && pinned != serverFingerprint) throw CertificateException("Laptop certificate pin changed")
-        val identity = clientIdentity()
-        val certBytes = identity.first
-        val privateKey = identity.second
-        val clientFingerprint = sha256(certBytes)
-        val cert64 = Base64.encodeToString(certBytes, Base64.NO_WRAP)
-        send(Protocol.encode(1, JSONObject().put("state", "hello").put("device_name", android.os.Build.MODEL)
-            .put("pairing_code", code).put("fingerprint", clientFingerprint).put("client_certificate", cert64).toString().toByteArray()))
+        val serverCert = client.session.peerCertificates[0] as X509Certificate
+        serverCert.checkValidity()
+        val serverFingerprint = fingerprint(serverCert)
+        if (pinned != null && pinned != serverFingerprint) {
+            throw CertificateException("laptop certificate changed")
+        }
+
+        val (certBytes, privateKey) = clientIdentity()
+        val clientFingerprint = sha256Hex(certBytes)
+
+        stage(session, "Step 3 of 5: sending pairing code")
+        writeFrame(
+            client,
+            Protocol.encode(
+                1,
+                JSONObject()
+                    .put("state", "hello")
+                    .put("device_name", Build.MODEL)
+                    .put("pairing_code", code)
+                    .put("fingerprint", clientFingerprint)
+                    .put("client_certificate", Base64.encodeToString(certBytes, Base64.NO_WRAP))
+                    .toString()
+                    .toByteArray(Charsets.UTF_8),
+            ),
+        )
+
+        stage(
+            session,
+            "Step 4 of 5: waiting for laptop reply (if it stops here, the laptop rejected the code)",
+        )
         val challenge = Protocol.read(client.inputStream)
-        require(challenge.type == 1) { "Laptop did not begin the pairing handshake" }
-        val nonce = Base64.decode(JSONObject(challenge.payload.toString(Charsets.UTF_8)).getString("nonce"), Base64.DEFAULT)
+        require(challenge.type == 1) {
+            "laptop sent frame type ${challenge.type} instead of a challenge"
+        }
+        val nonce = Base64.decode(
+            JSONObject(challenge.payload.toString(Charsets.UTF_8)).getString("nonce"),
+            Base64.DEFAULT,
+        )
+
         val signer = Signature.getInstance("SHA256withECDSA")
         signer.initSign(privateKey)
         signer.update(nonce)
-        val proof = JSONObject().put("state", "proof").put("fingerprint", clientFingerprint)
+        val proof = JSONObject()
+            .put("state", "proof")
+            .put("fingerprint", clientFingerprint)
             .put("signature", Base64.encodeToString(signer.sign(), Base64.NO_WRAP))
-        send(Protocol.encode(1, proof.toString().toByteArray()))
+
+        stage(session, "Step 5 of 5: sending identity proof")
+        writeFrame(client, Protocol.encode(1, proof.toString().toByteArray(Charsets.UTF_8)))
         val ack = Protocol.read(client.inputStream)
-        require(ack.type == 8) { "Laptop rejected the pairing proof" }
-        check(prefs.edit().putString(pinKey, serverFingerprint).commit()) { "Could not save the laptop certificate pin" }
-        client.soTimeout = 2000
-        setStatus("Connected to $host:$port")
-        beats = Executors.newSingleThreadScheduledExecutor().also { timer ->
-            timer.scheduleAtFixedRate({ try { send(Protocol.encode(2)) } catch (_: Exception) { closeSocket() } }, 500, 500, TimeUnit.MILLISECONDS)
+        require(ack.type == 8) { "laptop answered frame type ${ack.type} instead of ACK" }
+        check(prefs.edit().putString(pinKey, serverFingerprint).commit()) {
+            "could not save the laptop pin"
         }
-        while (!client.isClosed) {
-            try {
-                val frame = Protocol.read(client.inputStream)
-                if (frame.type == 2) continue
-                if (frame.type == 8) continue
-                throw IllegalArgumentException("Unexpected laptop frame ${frame.type}")
-            } catch (e: java.net.SocketTimeoutException) {
-                throw java.net.SocketTimeoutException("Laptop heartbeat expired")
+
+        client.soTimeout = 2000
+        if (session != generation) return
+        setStatus("Connected to $host:$port")
+        startHeartbeats(session, client)
+
+        while (session == generation && !client.isClosed) {
+            val frame = Protocol.read(client.inputStream)
+            if (frame.type != 2 && frame.type != 8) {
+                throw IllegalStateException("unexpected laptop frame ${frame.type}")
             }
         }
     }
 
-    fun move(dx: Int, dy: Int) = send(Protocol.move(dx, dy))
-    fun tap() { send(Protocol.button(0, true)); send(Protocol.button(0, false)) }
-    fun scroll(amount: Int) { if (amount != 0) send(Protocol.scroll(amount)) }
-    fun disconnect() { closeSocket(); setStatus("Disconnected") }
+    private fun startHeartbeats(session: Int, client: SSLSocket) {
+        val timer = Executors.newSingleThreadScheduledExecutor()
+        beats = timer
+        timer.scheduleAtFixedRate({
+            try {
+                writeFrame(client, Protocol.encode(2))
+            } catch (e: Exception) {
+                fail(session, "heartbeat failed: ${e.javaClass.simpleName}")
+            }
+        }, 500, 500, TimeUnit.MILLISECONDS)
+    }
 
-    private fun send(frame: ByteArray) {
+    private fun sendIfConnected(frame: ByteArray) {
         val current = socket ?: return
         try {
-            synchronized(outputLock) { current.outputStream.write(frame); current.outputStream.flush() }
+            writeFrame(current, frame)
         } catch (e: Exception) {
-            closeSocket()
-            setStatus("Disconnected: ${e.message ?: e.javaClass.simpleName}")
+            fail(generation, "send failed: ${e.javaClass.simpleName}")
         }
     }
 
+    private fun writeFrame(client: SSLSocket, frame: ByteArray) {
+        synchronized(outputLock) {
+            client.outputStream.write(frame)
+            client.outputStream.flush()
+        }
+    }
+
+    private fun stage(session: Int, text: String) {
+        if (session != generation) return
+        lastStage = text
+        setStatus(text)
+    }
+
+    private fun fail(session: Int, reason: String) {
+        if (session != generation) return
+        generation++
+        closeSocket()
+        setStatus("Stopped at: $lastStage. Reason: $reason")
+    }
+
+    private fun setStatus(value: String) {
+        mainHandler.post { status(value) }
+    }
+
     private fun closeSocket() {
-        beats?.shutdownNow(); beats = null
-        try { socket?.close() } catch (_: Exception) { }
+        beats?.shutdownNow()
+        beats = null
+        try {
+            socket?.close()
+        } catch (_: Exception) {
+        }
         socket = null
     }
 
@@ -133,21 +231,33 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
         val alias = "multimice-client-identity"
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         if (!store.containsAlias(alias)) {
-            val start = Calendar.getInstance().time
+            val start = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }.time
             val end = Calendar.getInstance().apply { add(Calendar.YEAR, 10) }.time
-            val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
-                .setAlgorithmParameterSpec(java.security.spec.ECGenParameterSpec("secp256r1"))
+            val spec = KeyGenParameterSpec.Builder(
+                alias,
+                KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
+            )
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
                 .setDigests(KeyProperties.DIGEST_SHA256)
-                .setCertificateSubject(javax.security.auth.x500.X500Principal("CN=multimice phone"))
+                .setCertificateSubject(X500Principal("CN=multimice phone"))
                 .setCertificateSerialNumber(BigInteger.valueOf(System.currentTimeMillis()))
-                .setCertificateNotBefore(start).setCertificateNotAfter(end).build()
-            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply { initialize(spec); generateKeyPair() }
+                .setCertificateNotBefore(start)
+                .setCertificateNotAfter(end)
+                .build()
+            KeyPairGenerator
+                .getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+                .apply {
+                    initialize(spec)
+                    generateKeyPair()
+                }
         }
         val certificate = store.getCertificate(alias) as X509Certificate
         val privateKey = store.getKey(alias, null) as PrivateKey
         return certificate.encoded to privateKey
     }
 
-    private fun certificateFingerprint(cert: X509Certificate) = sha256(cert.encoded)
-    private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    private fun fingerprint(cert: X509Certificate): String = sha256Hex(cert.encoded)
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }
