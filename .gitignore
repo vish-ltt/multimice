@@ -1,0 +1,8 @@
+secrets/
+__pycache__/
+*.py[cod]
+.gradle/
+build/
+outputs/android/*.apk
+outputs/windows/*.exe
+outputs/windows/*.zip

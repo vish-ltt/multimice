@@ -1,0 +1,8 @@
+Observed using PowerShell Get-Command in the project environment on 2026-12-22:
+- python.exe resolves to C:\Users\visha\AppData\Local\Microsoft\WindowsApps\python.exe but process launch is denied by the host.
+- java, keytool, gradle, git, npm, and node commands are absent from PATH.
+- The project started with only empty `outputs/` and `work/` directories.
+- `python -m unittest discover -s tests` from `agent-windows` was attempted and failed before test collection: Windows could not launch `python.exe` (ResourceUnavailable / file cannot be accessed).
+- `gradle testDebugUnitTest assembleDebug` from `android-app` was attempted and failed because `gradle` is not recognized.
+
+Consequence: no tests, build, package installation, Git commit, artifact signing or SHA256 verification could run in this session.
