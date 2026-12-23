@@ -3,6 +3,8 @@ package com.multimice.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -30,6 +33,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.multimice.app.input.TrackpadMapper
 import com.multimice.app.transport.LanClient
+import com.multimice.app.transport.PairingQrParser
+import com.multimice.app.transport.LaptopDiscovery
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,7 +51,43 @@ private fun ControlUi() {
     var code by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Disconnected") }
     var page by remember { mutableStateOf("Pair") }
+    var advanced by remember { mutableStateOf(false) }
+    val pairingPrefs = remember { context.getSharedPreferences("multimice-pairing", android.content.Context.MODE_PRIVATE) }
+    var paired by remember { mutableStateOf(pairingPrefs.getBoolean("auto-paired", false)) }
+    var laptopName by remember { mutableStateOf(pairingPrefs.getString("laptop-name", "your laptop") ?: "your laptop") }
     val client = remember { LanClient(context) { status = it } }
+    val discovery = remember(client) {
+        LaptopDiscovery(context) { endpoint ->
+            if (paired && endpoint.name == laptopName && status != "Connected to $laptopName") {
+                client.connect(endpoint.host, endpoint.port, "", endpoint.fingerprint)
+            }
+        }
+    }
+    DisposableEffect(discovery) { onDispose { discovery.close() } }
+    LaunchedEffect(Unit) {
+        if (paired) {
+            val savedHost = pairingPrefs.getString("laptop-host", null)
+            val savedPort = pairingPrefs.getInt("laptop-port", 47800)
+            if (!savedHost.isNullOrBlank()) client.connect(savedHost, savedPort, "")
+            discovery.start()
+        }
+    }
+    LaunchedEffect(status) { if (status.startsWith("Connected")) discovery.start() }
+    val scanner = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val raw = result.data?.getStringExtra("pairing_uri")
+        val pairing = raw?.let(PairingQrParser::parse)
+        if (pairing == null) status = "Could not read a multimice pairing QR. Try scanning again."
+        else {
+            laptopIp = pairing.host
+            port = pairing.port.toString()
+            code = pairing.secret
+            laptopName = pairing.laptopName
+            paired = true
+            pairingPrefs.edit().putBoolean("auto-paired", true).putString("laptop-host", pairing.host)
+                .putInt("laptop-port", pairing.port).putString("laptop-name", pairing.laptopName).apply()
+            client.connect(pairing.host, pairing.port, pairing.secret)
+        }
+    }
     DisposableEffect(client) {
         onDispose { client.disconnect() }
     }
@@ -57,7 +98,13 @@ private fun ControlUi() {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text("multimice", style = MaterialTheme.typography.headlineMedium)
-            Text(status, style = MaterialTheme.typography.bodyMedium)
+            val headline = when {
+                status.startsWith("Connected") -> "Connected to $laptopName"
+                paired -> "Looking for your laptop…"
+                else -> "Not paired yet"
+            }
+            Text(headline, style = MaterialTheme.typography.bodyLarge)
+            if (!status.startsWith("Connected")) Text(status, style = MaterialTheme.typography.bodySmall)
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { page = "Pair" }) { Text("Pair") }
@@ -76,6 +123,9 @@ private fun ControlUi() {
                         val parsedPort = port.toIntOrNull() ?: 47800
                         client.connect(laptopIp, parsedPort, code)
                     },
+                    advanced = advanced,
+                    onAdvanced = { advanced = !advanced },
+                    onScan = { scanner.launch(android.content.Intent(context, QrScannerActivity::class.java)) },
                     onDisconnect = { client.disconnect() },
                 )
             } else {
@@ -100,9 +150,15 @@ private fun PairScreen(
     code: String,
     onCodeChange: (String) -> Unit,
     onConnect: () -> Unit,
+    advanced: Boolean,
+    onAdvanced: () -> Unit,
+    onScan: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
-    Text("On the laptop, run multimice.exe start. Enter the address and pairing code it prints.")
+    Text("Scan the QR code shown by multimice on your laptop. Both devices need the same Wi-Fi.")
+    Button(onClick = onScan) { Text("Scan QR to pair") }
+    Button(onClick = onAdvanced) { Text(if (advanced) "Hide advanced options" else "Advanced: enter IP") }
+    if (advanced) {
     OutlinedTextField(
         value = laptopIp,
         onValueChange = onIpChange,
@@ -118,10 +174,11 @@ private fun PairScreen(
     OutlinedTextField(
         value = code,
         onValueChange = onCodeChange,
-        label = { Text("6-digit pairing code") },
+        label = { Text("Pairing code or QR secret") },
         singleLine = true,
     )
     Button(onClick = onConnect) { Text("Pair and connect") }
+    }
     Button(onClick = onDisconnect) { Text("Disconnect") }
 }
 

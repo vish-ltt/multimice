@@ -44,17 +44,20 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
     @Volatile private var beats: ScheduledExecutorService? = null
     @Volatile private var lastStage = "idle"
 
-    fun connect(host: String, port: Int, code: String) {
+    fun connect(host: String, port: Int, code: String, discoveredFingerprint: String? = null) {
         disconnect()
         val session = generation
         Thread {
-            try {
-                connectBlocking(session, host.trim(), port, code.trim())
-                if (session == generation) setStatus("Disconnected: laptop closed the connection")
-            } catch (e: SocketTimeoutException) {
-                fail(session, "no reply from the laptop")
-            } catch (e: Exception) {
-                fail(session, "${e.javaClass.simpleName}: ${e.message ?: "connection closed"}")
+            while (session == generation) {
+                try {
+                    connectBlocking(session, host.trim(), port, code.trim(), discoveredFingerprint)
+                    if (session == generation) setStatus("Looking for your laptop…")
+                } catch (e: SocketTimeoutException) {
+                    if (session == generation) setStatus("Looking for your laptop… Make sure both are on the same Wi-Fi.")
+                } catch (e: Exception) {
+                    if (session == generation) setStatus("Looking for your laptop… ${e.message ?: "Connection interrupted."}")
+                }
+                if (session == generation) try { Thread.sleep(5000) } catch (_: InterruptedException) { return@Thread }
             }
         }.apply {
             isDaemon = true
@@ -79,7 +82,7 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
         if (amount != 0) sendAsync(Protocol.scroll(amount))
     }
 
-    private fun connectBlocking(session: Int, host: String, port: Int, code: String) {
+    private fun connectBlocking(session: Int, host: String, port: Int, code: String, discoveredFingerprint: String?) {
         require(host.isNotBlank()) { "enter the laptop IP address" }
         require(port in 1..65535) { "port must be between 1 and 65535" }
         require(code.matches(Regex("[0-9]{6}"))) { "pairing code must be 6 digits" }
@@ -111,6 +114,9 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
         val serverCert = client.session.peerCertificates[0] as X509Certificate
         serverCert.checkValidity()
         val serverFingerprint = fingerprint(serverCert)
+        if (discoveredFingerprint != null && !serverFingerprint.equals(discoveredFingerprint, ignoreCase = true)) {
+            throw CertificateException("discovered laptop fingerprint does not match its TLS certificate")
+        }
         if (pinned != null && pinned != serverFingerprint) {
             throw CertificateException("laptop certificate changed")
         }
