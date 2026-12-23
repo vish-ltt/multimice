@@ -13,9 +13,10 @@ def main():
     parser = argparse.ArgumentParser(prog="multimice", description="Secure phone trackpad link for the laptop")
     parser.add_argument("--pairing-code", action="store_true", help="create and print a fresh 6-digit code (valid 10 minutes)")
     sub = parser.add_subparsers(dest="command")
-    start = sub.add_parser("start", help="start the TLS laptop server and accept a paired phone")
+    start = sub.add_parser("start", help="start RFCOMM (default) or Wi-Fi TLS laptop server")
     start.add_argument("--port", type=int, default=47800, help="TCP listen port (default: 47800)")
     start.add_argument("--no-camera", action="store_true", help="do not start webcam capture")
+    start.add_argument("--transport", choices=("rfcomm", "wifi-tls"), default="rfcomm", help="link transport (default: rfcomm)")
     parser.add_argument("--test-listen", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
@@ -28,10 +29,15 @@ def main():
                 time.sleep(1)
     elif args.command == "start":
         from .link import run_server, lan_addresses
+        if args.transport == "rfcomm":
+            parser.error("RFCOMM server is not yet available in this build; use --transport wifi-tls")
         store = PairingStore()
         code = store.current_code() or store.issue_code()
-        print("Laptop IP addresses: " + ", ".join(lan_addresses()), flush=True)
-        print(f"Port: {args.port}", flush=True)
+        if args.transport == "wifi-tls":
+            print("Laptop IP addresses: " + ", ".join(lan_addresses()), flush=True)
+            print(f"Port: {args.port}", flush=True)
+        else:
+            print("Transport: Bluetooth Classic RFCOMM / SPP", flush=True)
         print(f"Pairing code: {code} (valid for up to 10 minutes)", flush=True)
         run_server(port=args.port, state_dir=user_state_dir())
     else:

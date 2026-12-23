@@ -14,3 +14,7 @@
 - Build Windows packaging from `agent-windows/multimice.spec` and `installer/multimice.iss`; installer firewall scope is private profile, TCP 47800, with uninstall removal.
 - Phone identity uses an Android Keystore self-signed X.509 certificate and signed server nonce inside the TLS 1.3 channel; this permits the laptop to pin a client identity on first pairing without accepting unauthenticated follow-up sessions.
 - Limit failed pairing and proof attempts to five per source address before a 60-second pause to reduce online guessing of the six-digit code.
+- RFCOMM uses the standard SPP UUID `00001101-0000-1000-8000-00805F9B34FB`; the Android phone remains the client and must select an OS-bonded laptop. The existing HELLO, challenge, signed proof and phone-certificate pin remain application authentication on either transport.
+- Keep frame encoding independent from link transport. Wi-Fi TLS remains selectable with `start --transport wifi-tls`; RFCOMM is intended to be the default. The initial transport contracts expose ordered byte streams so frame boundaries remain owned by `protocol.py` / `Protocol.kt`.
+- Windows native RFCOMM requires AF_BTH socket binding plus a Windows SPP SDP service registration. A raw AF_BTH listener without WSASetService is insufficient because Android service discovery depends on the SDP record. Validate registration on Windows CI before calling RFCOMM available.
+- RFCOMM traffic is limited to the trackpad/control protocol. Camera and audio capture are not part of this link and are not transmitted.
