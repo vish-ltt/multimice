@@ -48,12 +48,21 @@ class PairingStore:
         _atomic_json(self.code_file, {"code": code, "expires_at": self.clock() + CODE_LIFETIME_SECONDS})
         return code
 
+    def issue_secret(self) -> str:
+        """Issue a one-time 128-bit URL-safe Base32 secret (without padding)."""
+        secret = __import__("base64").b32encode(secrets.token_bytes(16)).decode("ascii").rstrip("=")
+        _atomic_json(self.code_file, {"code": secret, "expires_at": self.clock() + CODE_LIFETIME_SECONDS, "kind": "secret"})
+        return secret
+
     def current_code(self) -> str | None:
         try:
             record = json.loads(self.code_file.read_text(encoding="utf-8"))
             expiry = float(record["expires_at"])
             code = record.get("code")
-            if not isinstance(code, str) or len(code) != 6 or not code.isdigit() or not math.isfinite(expiry) or expiry <= self.clock():
+            kind = record.get("kind", "code")
+            valid_code = isinstance(code, str) and len(code) == 6 and code.isdigit()
+            valid_secret = isinstance(code, str) and kind == "secret" and len(code) == 26 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" for c in code)
+            if not (valid_code or valid_secret) or not math.isfinite(expiry) or expiry <= self.clock():
                 return None
             return code
         except (OSError, ValueError, TypeError, KeyError):
@@ -62,6 +71,9 @@ class PairingStore:
     def verify_code(self, candidate: str) -> bool:
         current = self.current_code()
         return current is not None and hmac.compare_digest(candidate, current)
+
+    def verify_pairing_token(self, candidate: str) -> bool:
+        return self.verify_code(candidate)
 
     def consume_code(self) -> None:
         try:

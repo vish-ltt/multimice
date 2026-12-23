@@ -153,7 +153,7 @@ def authenticate_phone(sock, store: PairingStore, reader: FrameReader):
     existing = clients.get(fingerprint)
     first_pair = existing is None
     if first_pair:
-        if not store.verify_code(str(hello.get("pairing_code", ""))):
+        if not store.verify_pairing_token(str(hello.get("pairing_code", ""))):
             raise PermissionError("invalid or expired pairing code")
     else:
         pinned = existing.get("certificate", "")
@@ -179,10 +179,11 @@ class ControlTCPServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, address, handler, *, tls_context, state_dir, controller=None):
+    def __init__(self, address, handler, *, tls_context, state_dir, controller=None, on_status=None):
         self.tls_context = tls_context
         self.store = PairingStore(state_dir)
         self.controller = controller or inject.Injector()
+        self.on_status = on_status or (lambda connected: None)
         self._active_lock = threading.Lock()
         self._active_fingerprints: set[str] = set()
         self._text_lock = threading.Lock()
@@ -231,6 +232,7 @@ class _Handler(socketserver.BaseRequestHandler):
             last_frame = time.monotonic()
             next_heartbeat = last_frame + HEARTBEAT_SECONDS
             log.info(json.dumps({"event": "phone_connected"}))
+            self.server.on_status(True)
             while True:
                 now = time.monotonic()
                 if now - last_frame >= OFFLINE_SECONDS:
@@ -287,6 +289,7 @@ class _Handler(socketserver.BaseRequestHandler):
             if fingerprint and registered:
                 with self.server._active_lock:
                     self.server._active_fingerprints.discard(fingerprint)
+                self.server.on_status(False)
             try:
                 self.request.shutdown(socket.SHUT_RDWR)
             except OSError:
@@ -315,10 +318,10 @@ def lan_addresses():
     return sorted(values) or ["127.0.0.1"]
 
 
-def run_server(host="0.0.0.0", port=PORT, state_dir=None, controller=None):
+def run_server(host="0.0.0.0", port=PORT, state_dir=None, controller=None, on_status=None):
     store = PairingStore(state_dir)
     cert, key = ensure_server_certificate(store.directory)
-    server = ControlTCPServer((host, port), _Handler, tls_context=make_server_context(cert, key), state_dir=store.directory, controller=controller)
+    server = ControlTCPServer((host, port), _Handler, tls_context=make_server_context(cert, key), state_dir=store.directory, controller=controller, on_status=on_status)
     inject.start_kill_switch(server.controller)
     try:
         server.serve_forever(poll_interval=0.2)

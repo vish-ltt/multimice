@@ -105,12 +105,60 @@ def test_tls_pair_accepts_code_and_pins_certificate(running_server):
     sock.close()
 
 
+def test_paired_phone_reconnects_without_pairing_code(running_server):
+    port, code, store, _, _ = running_server
+    key, cert = make_client_identity()
+    sock, _, fp = open_client(port, code, key, cert)
+    sock.close()
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        with running_server[4]._active_lock:
+            if fp not in running_server[4]._active_fingerprints:
+                break
+        time.sleep(0.02)
+    peer, reader = open_client_without_pairing_code(port, key, cert)
+    assert reader is not None
+    peer.close()
+
+
+def open_client_without_pairing_code(port, key, cert_der):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_3
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    sock = ctx.wrap_socket(socket.create_connection(("127.0.0.1", port), timeout=2), server_hostname="localhost")
+    sock.settimeout(2)
+    reader = FrameReader(sock)
+    fp = __import__("hashlib").sha256(cert_der).hexdigest()
+    hello = {"state": "hello", "device_name": "test phone", "pairing_code": "", "fingerprint": fp,
+             "client_certificate": base64.b64encode(cert_der).decode("ascii")}
+    sock.sendall(encode(1, json.dumps(hello).encode()))
+    challenge = json.loads(reader.receive()[1])
+    nonce = base64.b64decode(challenge["nonce"])
+    proof = {"state": "proof", "fingerprint": fp,
+             "signature": base64.b64encode(key.sign(nonce, ec.ECDSA(hashes.SHA256()))).decode("ascii")}
+    sock.sendall(encode(1, json.dumps(proof).encode()))
+    assert reader.receive()[0] == 8
+    return sock, reader
+
+
 def test_wrong_pairing_code_is_rejected(running_server):
     port, code, _, _, _ = running_server
     key, cert = make_client_identity()
     wrong = "000000" if code != "000000" else "000001"
     with pytest.raises((OSError, ssl.SSLError, AssertionError)):
         open_client(port, wrong, key, cert)
+
+
+def test_qr_secret_pairs_and_is_consumed(running_server):
+    port, _, store, _, _ = running_server
+    secret = store.issue_secret()
+    key, cert = make_client_identity()
+    sock, _, fingerprint = open_client(port, secret, key, cert)
+    assert store.is_paired(fingerprint)
+    assert not store.verify_pairing_token(secret)
+    sock.close()
 
 
 def test_repeated_pairing_failures_are_rate_limited(running_server):

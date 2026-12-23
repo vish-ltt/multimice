@@ -20,7 +20,10 @@ def main():
     parser.add_argument("--test-listen", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
-    if args.pairing_code:
+    if len(__import__("sys").argv) == 1:
+        from .desktop import launch
+        launch()
+    elif args.pairing_code:
         print(PairingStore().issue_code())
     elif args.test_listen:
         with socket.create_server(("127.0.0.1", 47800), reuse_port=False):
