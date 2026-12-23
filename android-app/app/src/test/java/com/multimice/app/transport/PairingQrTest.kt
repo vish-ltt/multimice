@@ -12,7 +12,7 @@ class PairingQrTest {
 
     @Test fun mapsTopLevelStatusText() {
         assertEquals("Not paired yet", pairingStatus(null, false))
-        assertEquals("Looking for your laptop…", pairingStatus(null, true))
+        assertEquals("Looking for your laptop\u2026", pairingStatus(null, true))
         assertEquals("Connected to Desk", pairingStatus("Desk", true))
     }
 }
