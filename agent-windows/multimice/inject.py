@@ -5,6 +5,31 @@ from ctypes import wintypes
 
 ULONG_PTR = ctypes.c_size_t
 
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
+MOUSEEVENTF_MIDDLEDOWN = 0x0020
+MOUSEEVENTF_MIDDLEUP = 0x0040
+MOUSEEVENTF_WHEEL = 0x0800
+MOUSEEVENTF_HWHEEL = 0x1000
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
+
+# Special keys sent by the phone's KEY frame, mapped to Windows virtual-key codes.
+SPECIAL_KEYS = {
+    1: 0x08,   # Backspace
+    2: 0x09,   # Tab
+    3: 0x0D,   # Enter
+    4: 0x1B,   # Escape
+    5: 0x25,   # Left
+    6: 0x26,   # Up
+    7: 0x27,   # Right
+    8: 0x28,   # Down
+    9: 0x2E,   # Delete
+}
+
 
 class MOUSEINPUT(ctypes.Structure):
     _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
@@ -34,7 +59,18 @@ def _send_many(items):
         raise ctypes.WinError()
 
 
+def _mouse(flags, data=0):
+    return INPUT(type=0, mi=MOUSEINPUT(0, 0, data & 0xFFFFFFFF, flags, 0, 0))
+
+
 class Injector:
+    # Button id -> (down flag, up flag). 0 = left, 1 = right, 2 = middle.
+    BUTTONS = {
+        0: (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+        1: (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+        2: (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+    }
+
     def __init__(self, sender=None):
         self.enabled = True
         self._held: set[int] = set()
@@ -44,29 +80,47 @@ class Injector:
     def move(self, dx, dy):
         with self._lock:
             if self.enabled:
-                self._send([INPUT(type=0, mi=MOUSEINPUT(int(dx), int(dy), 0, 0x0001, 0, 0))])
+                self._send([INPUT(type=0, mi=MOUSEINPUT(int(dx), int(dy), 0, MOUSEEVENTF_MOVE, 0, 0))])
 
     def button(self, button, pressed):
-        flags = {(0, True): 0x0002, (0, False): 0x0004, (1, True): 0x0008, (1, False): 0x0010}
-        key = (int(button), bool(pressed))
-        if key not in flags:
+        button = int(button)
+        if button not in self.BUTTONS:
             raise ValueError("unsupported mouse button")
+        down, up = self.BUTTONS[button]
         with self._lock:
             if pressed:
                 if not self.enabled or button in self._held:
                     return
                 self._held.add(button)
-            elif button not in self._held:
-                return
+                self._send([_mouse(down)])
             else:
+                if button not in self._held:
+                    return
                 self._held.remove(button)
-            self._send([INPUT(type=0, mi=MOUSEINPUT(0, 0, 0, flags[key], 0, 0))])
+                self._send([_mouse(up)])
 
     def scroll(self, amount):
         with self._lock:
             if self.enabled:
-                wheel = (int(amount) * 120) & 0xFFFFFFFF
-                self._send([INPUT(type=0, mi=MOUSEINPUT(0, 0, wheel, 0x0800, 0, 0))])
+                self._send([_mouse(MOUSEEVENTF_WHEEL, int(amount) * 120)])
+
+    def hscroll(self, amount):
+        with self._lock:
+            if self.enabled:
+                self._send([_mouse(MOUSEEVENTF_HWHEEL, int(amount) * 120)])
+
+    def key(self, code):
+        code = int(code)
+        if code not in SPECIAL_KEYS:
+            raise ValueError("unsupported key")
+        vk = SPECIAL_KEYS[code]
+        with self._lock:
+            if not self.enabled:
+                return
+            self._send([
+                INPUT(type=1, ki=KEYBDINPUT(vk, 0, 0, 0, 0)),
+                INPUT(type=1, ki=KEYBDINPUT(vk, 0, KEYEVENTF_KEYUP, 0, 0)),
+            ])
 
     def type_text(self, text):
         with self._lock:
@@ -76,16 +130,15 @@ class Injector:
             raw = str(text).encode("utf-16-le", errors="replace")
             for offset in range(0, len(raw), 2):
                 unit = raw[offset] | (raw[offset + 1] << 8)
-                events.append(INPUT(type=1, ki=KEYBDINPUT(0, unit, 0x0004, 0, 0)))
-                events.append(INPUT(type=1, ki=KEYBDINPUT(0, unit, 0x0004 | 0x0002, 0, 0)))
+                events.append(INPUT(type=1, ki=KEYBDINPUT(0, unit, KEYEVENTF_UNICODE, 0, 0)))
+                events.append(INPUT(type=1, ki=KEYBDINPUT(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)))
             for offset in range(0, len(events), 256):
                 self._send(events[offset:offset + 256])
 
     def release_all(self):
         with self._lock:
             for button in tuple(self._held):
-                flags = 0x0004 if button == 0 else 0x0010
-                self._send([INPUT(type=0, mi=MOUSEINPUT(0, 0, 0, flags, 0, 0))])
+                self._send([_mouse(self.BUTTONS[button][1])])
             self._held.clear()
 
     def toggle(self):
@@ -103,6 +156,7 @@ def start_kill_switch(injector):
 
     ready = threading.Event()
     errors = []
+
     def hotkey_loop():
         user32 = ctypes.windll.user32
         MOD_ALT, MOD_CONTROL, VK_ESCAPE, WM_HOTKEY = 0x0001, 0x0002, 0x1B, 0x0312

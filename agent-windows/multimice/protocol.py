@@ -5,7 +5,8 @@ import struct
 VERSION = 1
 MAX_PAYLOAD = 65536
 HEADER = struct.Struct(">BBI")
-KINDS = {1, 2, 3, 4, 5, 6, 8}
+KINDS = {1, 2, 3, 4, 5, 6, 7, 8, 9}
+FIXED_LENGTH = {2: 0, 3: 4, 4: 2, 5: 1, 7: 1, 8: 8, 9: 1}
 
 
 class ProtocolError(ValueError):
@@ -31,10 +32,9 @@ def decode(frame: bytes) -> tuple[int, bytes]:
     if len(frame) != HEADER.size + size:
         raise ProtocolError("truncated or trailing payload")
     payload = frame[HEADER.size:]
-    expected = {2: 0, 3: 4, 4: 2, 5: 1, 8: 8}
-    if kind in expected and len(payload) != expected[kind]:
+    if kind in FIXED_LENGTH and len(payload) != FIXED_LENGTH[kind]:
         raise ProtocolError("invalid fixed payload length")
-    if kind == 4 and (payload[0] not in (0, 1) or payload[1] not in (0, 1)):
+    if kind == 4 and (payload[0] not in (0, 1, 2) or payload[1] not in (0, 1)):
         raise ProtocolError("invalid button payload")
     if kind == 1:
         try:

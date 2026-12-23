@@ -43,21 +43,19 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
     @Volatile private var socket: SSLSocket? = null
     @Volatile private var beats: ScheduledExecutorService? = null
     @Volatile private var lastStage = "idle"
+    private var textId = 0L
 
-    fun connect(host: String, port: Int, code: String, discoveredFingerprint: String? = null) {
+    fun connect(host: String, port: Int, code: String) {
         disconnect()
         val session = generation
         Thread {
-            while (session == generation) {
-                try {
-                    connectBlocking(session, host.trim(), port, code.trim(), discoveredFingerprint)
-                    if (session == generation) setStatus("Looking for your laptop…")
-                } catch (e: SocketTimeoutException) {
-                    if (session == generation) setStatus("Looking for your laptop… Make sure both are on the same Wi-Fi.")
-                } catch (e: Exception) {
-                    if (session == generation) setStatus("Looking for your laptop… ${e.message ?: "Connection interrupted."}")
-                }
-                if (session == generation) try { Thread.sleep(5000) } catch (_: InterruptedException) { return@Thread }
+            try {
+                connectBlocking(session, host.trim(), port, code.trim())
+                if (session == generation) setStatus("Disconnected: laptop closed the connection")
+            } catch (e: SocketTimeoutException) {
+                fail(session, "no reply from the laptop")
+            } catch (e: Exception) {
+                fail(session, "${e.javaClass.simpleName}: ${e.message ?: "connection closed"}")
             }
         }.apply {
             isDaemon = true
@@ -71,6 +69,7 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
         setStatus("Disconnected")
     }
 
+    // Trackpad and mouse
     fun move(dx: Int, dy: Int) = sendAsync(Protocol.move(dx, dy))
 
     fun tap() {
@@ -78,14 +77,44 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
         sendAsync(Protocol.button(0, false))
     }
 
+    fun rightClick() {
+        sendAsync(Protocol.button(1, true))
+        sendAsync(Protocol.button(1, false))
+    }
+
+    fun middleClick() {
+        sendAsync(Protocol.button(2, true))
+        sendAsync(Protocol.button(2, false))
+    }
+
+    /** button: 0 = left, 1 = right, 2 = middle. Used for drag, which holds the button. */
+    fun pressButton(button: Int, pressed: Boolean) = sendAsync(Protocol.button(button, pressed))
+
     fun scroll(amount: Int) {
         if (amount != 0) sendAsync(Protocol.scroll(amount))
     }
 
-    private fun connectBlocking(session: Int, host: String, port: Int, code: String, discoveredFingerprint: String?) {
+    fun hscroll(amount: Int) {
+        if (amount != 0) sendAsync(Protocol.hscroll(amount))
+    }
+
+    // Keyboard
+    /** key: 1 Backspace, 2 Tab, 3 Enter, 4 Escape, 5 Left, 6 Up, 7 Right, 8 Down, 9 Delete. */
+    fun key(code: Int) = sendAsync(Protocol.key(code))
+
+    /** Types text on the laptop. Each call gets a new ID, so it is never typed twice. */
+    fun typeText(text: String) {
+        if (text.isEmpty()) return
+        textId += 1
+        sendAsync(Protocol.text(textId, text))
+    }
+
+    private fun connectBlocking(session: Int, host: String, port: Int, code: String) {
         require(host.isNotBlank()) { "enter the laptop IP address" }
         require(port in 1..65535) { "port must be between 1 and 65535" }
-        require(code.matches(Regex("[0-9]{6}"))) { "pairing code must be 6 digits" }
+        require(code.isEmpty() || code.matches(Regex("[0-9]{6}")) || code.length >= 8) {
+            "pairing code must be 6 digits or a QR secret"
+        }
 
         val pinKey = "server:$host:$port"
         val pinned = prefs.getString(pinKey, null)
@@ -114,9 +143,6 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
         val serverCert = client.session.peerCertificates[0] as X509Certificate
         serverCert.checkValidity()
         val serverFingerprint = fingerprint(serverCert)
-        if (discoveredFingerprint != null && !serverFingerprint.equals(discoveredFingerprint, ignoreCase = true)) {
-            throw CertificateException("discovered laptop fingerprint does not match its TLS certificate")
-        }
         if (pinned != null && pinned != serverFingerprint) {
             throw CertificateException("laptop certificate changed")
         }
@@ -192,7 +218,7 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
         }, 500, 500, TimeUnit.MILLISECONDS)
     }
 
-    // Called from the UI. Queues the frame so the actual write runs off the main thread.
+    // Queues the frame so the actual write runs off the main thread.
     private fun sendAsync(frame: ByteArray) {
         val session = generation
         sender.execute {

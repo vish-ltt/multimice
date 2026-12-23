@@ -200,34 +200,57 @@ private fun PairScreen(
 
 @Composable
 private fun TrackpadScreen(client: LanClient, onDisconnect: () -> Unit) {
-    Text("Drag to move. Tap for a left click. Drag with two fingers to scroll.")
+    var typed by remember { mutableStateOf("") }
+
+    Text("Drag to move. Tap = left click. Two-finger tap = right click. Three-finger tap = middle click. Double-tap then drag = drag.")
+
     Box(
         Modifier
             .fillMaxWidth()
-            .height(380.dp)
+            .height(340.dp)
             .pointerInput(client) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     TrackpadMapper.reset()
+                    var fingers = 1
                     var moved = false
+                    var dragging = false
+                    val startedAt = System.currentTimeMillis()
+                    if (System.currentTimeMillis() - lastTapTime < 300) {
+                        dragging = true
+                        client.pressButton(0, true)
+                    }
                     while (true) {
-                        val event = awaitPointerEvent()
+                        val event = awaitPointerEvent(PointerEventPass.Main)
                         val active = event.changes.filter { it.pressed }
+                        fingers = maxOf(fingers, active.size)
 
                         if (active.isEmpty()) {
-                            // Finger lifted without moving counts as a tap.
-                            if (!moved) client.tap()
+                            val quick = System.currentTimeMillis() - startedAt < 250
+                            if (dragging) {
+                                client.pressButton(0, false)
+                            } else if (!moved && quick) {
+                                when (fingers) {
+                                    1 -> client.tap()
+                                    2 -> client.rightClick()
+                                    3 -> client.middleClick()
+                                }
+                                lastTapTime = System.currentTimeMillis()
+                            }
                             break
                         }
 
                         if (active.size >= 2) {
-                            val deltaY = active
-                                .map { it.position.y - it.previousPosition.y }
-                                .average()
-                                .toFloat()
+                            val deltaY = active.map { it.position.y - it.previousPosition.y }.average().toFloat()
+                            val deltaX = active.map { it.position.x - it.previousPosition.x }.average().toFloat()
                             val amount = TrackpadMapper.scrollAmount(deltaY)
                             if (amount != 0) {
                                 client.scroll(amount)
+                                moved = true
+                            }
+                            val hAmount = TrackpadMapper.scrollAmount(deltaX)
+                            if (hAmount != 0) {
+                                client.hscroll(hAmount)
                                 moved = true
                             }
                         } else {
@@ -249,5 +272,34 @@ private fun TrackpadScreen(client: LanClient, onDisconnect: () -> Unit) {
     ) {
         Text("Trackpad surface", Modifier.padding(16.dp))
     }
+
+    OutlinedTextField(
+        value = typed,
+        onValueChange = { newValue ->
+            if (newValue.length > typed.length) {
+                client.typeText(newValue.substring(typed.length))
+            } else if (newValue.length < typed.length) {
+                repeat(typed.length - newValue.length) { client.key(1) }
+            }
+            typed = newValue
+        },
+        label = { Text("Type here (sent to laptop)") },
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { client.key(3) }) { Text("Enter") }
+        Button(onClick = { client.key(2) }) { Text("Tab") }
+        Button(onClick = { client.key(4) }) { Text("Esc") }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { client.key(5) }) { Text("←") }
+        Button(onClick = { client.key(6) }) { Text("↑") }
+        Button(onClick = { client.key(8) }) { Text("↓") }
+        Button(onClick = { client.key(7) }) { Text("→") }
+    }
+
     Button(onClick = onDisconnect) { Text("Disconnect") }
 }
+
+private var lastTapTime = 0L
