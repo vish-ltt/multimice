@@ -1,8 +1,10 @@
 package com.multimice.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -18,41 +20,83 @@ import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 
 class QrScannerActivity : ComponentActivity() {
-    private val executor = Executors.newSingleThreadExecutor()
-    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startCamera() else finish()
+    private val analysisExecutor = Executors.newSingleThreadExecutor()
+    private var finished = false
+    private lateinit var previewView: PreviewView
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) startCamera() else finishWith(null)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val preview = PreviewView(this)
-        setContentView(preview)
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera(preview)
-        else permission.launch(Manifest.permission.CAMERA)
+        previewView = PreviewView(this)
+        setContentView(previewView)
+
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            startCamera()
+        } else {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
     }
 
-    private fun startCamera(preview: PreviewView? = findViewById(android.R.id.content).let { (it as? android.view.ViewGroup)?.getChildAt(0) as? PreviewView }) {
-        val view = preview ?: return
+    private fun startCamera() {
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
             val provider = providerFuture.get()
-            val scanner = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build())
-            val analyzer = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-            analyzer.setAnalyzer(executor) { proxy ->
-                val media = proxy.image
-                if (media == null) { proxy.close(); return@setAnalyzer }
-                scanner.process(InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees))
-                    .addOnSuccessListener { results ->
-                        val value = results.firstOrNull()?.rawValue ?: return@addOnSuccessListener
-                        if (value.startsWith("multimice://pair?")) {
-                            runOnUiThread { setResult(RESULT_OK, intent.putExtra("pairing_uri", value)); finish() }
-                        }
-                    }.addOnCompleteListener { proxy.close() }
+
+            val preview = Preview.Builder().build().also {
+                it.setSurfaceProvider(previewView.surfaceProvider)
             }
+
+            val scanner = BarcodeScanning.getClient(
+                BarcodeScannerOptions.Builder()
+                    .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                    .build(),
+            )
+
+            val analysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+
+            analysis.setAnalyzer(analysisExecutor) { imageProxy ->
+                val mediaImage = imageProxy.image
+                if (mediaImage == null || finished) {
+                    imageProxy.close()
+                    return@setAnalyzer
+                }
+                val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+                scanner.process(image)
+                    .addOnSuccessListener { barcodes -> handle(barcodes) }
+                    .addOnFailureListener { error -> Log.w("QrScanner", "scan failed", error) }
+                    .addOnCompleteListener { imageProxy.close() }
+            }
+
             provider.unbindAll()
-            provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }, analyzer)
+            provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
         }, ContextCompat.getMainExecutor(this))
     }
 
-    override fun onDestroy() { executor.shutdown(); super.onDestroy() }
+    private fun handle(barcodes: List<Barcode>) {
+        val value = barcodes
+            .mapNotNull { it.rawValue }
+            .firstOrNull { it.startsWith("multimice://pair") }
+            ?: return
+        finishWith(value)
+    }
+
+    private fun finishWith(value: String?) {
+        if (finished) return
+        finished = true
+        val result = Intent().putExtra("pairing_uri", value)
+        setResult(if (value == null) RESULT_CANCELED else RESULT_OK, result)
+        finish()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        analysisExecutor.shutdown()
+    }
 }
