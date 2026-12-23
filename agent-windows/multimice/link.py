@@ -240,3 +240,96 @@ class _Handler(socketserver.BaseRequestHandler):
                 if now >= next_heartbeat:
                     tls.sendall(encode(2))
                     next_heartbeat = now + HEARTBEAT_SECONDS
+                try:
+                    message = reader.receive()
+                except socket.timeout:
+                    continue
+                if message is None:
+                    break
+                kind, payload = message
+                last_frame = time.monotonic()
+                if kind == 2:
+                    continue
+                if kind == 3:
+                    dx, dy = struct.unpack(">hh", payload)
+                    self.server.controller.move(dx, dy)
+                elif kind == 4:
+                    button_id, pressed = payload
+                    if pressed and button_id not in held:
+                        self.server.controller.button(button_id, True)
+                        held.add(button_id)
+                    elif not pressed and button_id in held:
+                        self.server.controller.button(button_id, False)
+                        held.remove(button_id)
+                elif kind == 5:
+                    self.server.controller.scroll(struct.unpack(">b", payload)[0])
+                elif kind == 7:
+                    self.server.controller.key(payload[0])
+                elif kind == 9:
+                    self.server.controller.hscroll(struct.unpack(">b", payload)[0])
+                elif kind == 6:
+                    utterance_id = struct.unpack(">Q", payload[:8])[0]
+                    with self.server._text_lock:
+                        duplicate = utterance_id in self.server._text_ids
+                        if not duplicate:
+                            self.server._text_ids.append(utterance_id)
+                    if not duplicate:
+                        self.server.controller.type_text(payload[8:].decode("utf-8"))
+                    tls.sendall(encode(8, struct.pack(">Q", utterance_id)))
+                else:
+                    raise ProtocolError("unexpected control frame")
+        except (ProtocolError, PermissionError) as exc:
+            if not registered:
+                self.server.record_pairing_failure(address)
+            log.info(json.dumps({"event": "phone_disconnected", "reason": type(exc).__name__}))
+        except (OSError, ssl.SSLError, TimeoutError) as exc:
+            log.info(json.dumps({"event": "phone_disconnected", "reason": type(exc).__name__}))
+        finally:
+            for button_id in tuple(held):
+                try:
+                    self.server.controller.button(button_id, False)
+                except OSError:
+                    pass
+            if fingerprint and registered:
+                with self.server._active_lock:
+                    self.server._active_fingerprints.discard(fingerprint)
+                self.server.on_status(False)
+            try:
+                self.request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.request.close()
+
+
+def lan_addresses():
+    values = set()
+    try:
+        for result in socket.getaddrinfo(socket.gethostname(), None):
+            address = result[4][0].split("%", 1)[0]
+            if address not in ("127.0.0.1", "::1"):
+                values.add(address)
+    except OSError:
+        pass
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(("192.0.2.1", 9))
+            values.add(probe.getsockname()[0])
+        finally:
+            probe.close()
+    except OSError:
+        pass
+    return sorted(values) or ["127.0.0.1"]
+
+
+def run_server(host="0.0.0.0", port=PORT, state_dir=None, controller=None, on_status=None):
+    store = PairingStore(state_dir)
+    cert, key = ensure_server_certificate(store.directory)
+    server = ControlTCPServer((host, port), _Handler, tls_context=make_server_context(cert, key), state_dir=store.directory, controller=controller, on_status=on_status)
+    inject.start_kill_switch(server.controller)
+    try:
+        server.serve_forever(poll_interval=0.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
