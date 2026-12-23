@@ -4,7 +4,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 
 android {
     namespace = "com.multimice.app"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig { applicationId = "com.multimice.app"; minSdk = 29; targetSdk = 34; versionCode = 1; versionName = "1.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     signingConfigs {
         create("release") {
