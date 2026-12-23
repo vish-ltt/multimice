@@ -21,6 +21,7 @@ import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
 import java.util.Calendar
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -34,6 +35,9 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
         .getSharedPreferences("multimice-pairing", Context.MODE_PRIVATE)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val outputLock = Any()
+
+    // All network writes from the UI happen on this thread, never on the main thread.
+    private val sender: ExecutorService = Executors.newSingleThreadExecutor()
 
     @Volatile private var generation = 0
     @Volatile private var socket: SSLSocket? = null
@@ -64,15 +68,15 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
         setStatus("Disconnected")
     }
 
-    fun move(dx: Int, dy: Int) = sendIfConnected(Protocol.move(dx, dy))
+    fun move(dx: Int, dy: Int) = sendAsync(Protocol.move(dx, dy))
 
     fun tap() {
-        sendIfConnected(Protocol.button(0, true))
-        sendIfConnected(Protocol.button(0, false))
+        sendAsync(Protocol.button(0, true))
+        sendAsync(Protocol.button(0, false))
     }
 
     fun scroll(amount: Int) {
-        if (amount != 0) sendIfConnected(Protocol.scroll(amount))
+        if (amount != 0) sendAsync(Protocol.scroll(amount))
     }
 
     private fun connectBlocking(session: Int, host: String, port: Int, code: String) {
@@ -130,10 +134,7 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
             ),
         )
 
-        stage(
-            session,
-            "Step 4 of 5: waiting for laptop reply (if it stops here, the laptop rejected the code)",
-        )
+        stage(session, "Step 4 of 5: waiting for laptop reply")
         val challenge = Protocol.read(client.inputStream)
         require(challenge.type == 1) {
             "laptop sent frame type ${challenge.type} instead of a challenge"
@@ -161,6 +162,7 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
 
         client.soTimeout = 2000
         if (session != generation) return
+        lastStage = "Connected"
         setStatus("Connected to $host:$port")
         startHeartbeats(session, client)
 
@@ -184,12 +186,16 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
         }, 500, 500, TimeUnit.MILLISECONDS)
     }
 
-    private fun sendIfConnected(frame: ByteArray) {
-        val current = socket ?: return
-        try {
-            writeFrame(current, frame)
-        } catch (e: Exception) {
-            fail(generation, "send failed: ${e.javaClass.simpleName}")
+    // Called from the UI. Queues the frame so the actual write runs off the main thread.
+    private fun sendAsync(frame: ByteArray) {
+        val session = generation
+        sender.execute {
+            val current = socket ?: return@execute
+            try {
+                writeFrame(current, frame)
+            } catch (e: Exception) {
+                fail(session, "send failed: ${e.javaClass.simpleName}: ${e.message ?: ""}")
+            }
         }
     }
 
