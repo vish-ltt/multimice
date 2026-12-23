@@ -1,25 +1,48 @@
 package com.multimice.app.transport
 
-import android.net.Uri
+import java.net.URI
+import java.net.URLDecoder
 
-data class PairingQr(val host: String, val port: Int, val secret: String, val laptopName: String)
+data class PairingQr(
+    val host: String,
+    val port: Int,
+    val secret: String,
+    val laptopName: String,
+)
 
 object PairingQrParser {
-    fun parse(raw: String): PairingQr? = try {
-        val uri = Uri.parse(raw)
-        if (uri.scheme != "multimice" || uri.host != "pair" || uri.path.isNotEmpty()) return null
-        val names = uri.queryParameterNames
-        if (names != setOf("h", "p", "s", "n")) return null
-        val host = uri.getQueryParameter("h")?.takeIf { it.isNotBlank() } ?: return null
-        val port = uri.getQueryParameter("p")?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
-        val secret = uri.getQueryParameter("s")?.takeIf { it.isNotBlank() } ?: return null
-        val name = uri.getQueryParameter("n")?.takeIf { it.isNotBlank() } ?: return null
-        PairingQr(host, port, secret, name)
-    } catch (_: Exception) { null }
-}
+    private val requiredKeys = setOf("h", "p", "s", "n")
 
-fun pairingStatus(connectedName: String?, paired: Boolean): String = when {
-    connectedName != null -> "Connected to $connectedName"
-    paired -> "Looking for your laptop…"
-    else -> "Not paired yet"
+    fun parse(raw: String): PairingQr? {
+        return try {
+            val uri = URI(raw.trim())
+            if (uri.scheme != "multimice" || uri.host != "pair") return null
+            val query = uri.rawQuery ?: return null
+            val params = queryParams(query)
+            if (params.keys != requiredKeys) return null
+
+            val host = params.getValue("h")
+            val port = params.getValue("p").toIntOrNull() ?: return null
+            val secret = params.getValue("s")
+            val name = params.getValue("n")
+            if (host.isBlank() || port !in 1..65535 || secret.isBlank()) return null
+
+            PairingQr(host, port, secret, name)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun queryParams(rawQuery: String): Map<String, String> {
+        val result = LinkedHashMap<String, String>()
+        for (pair in rawQuery.split("&")) {
+            val index = pair.indexOf('=')
+            if (index <= 0) return emptyMap()
+            val key = URLDecoder.decode(pair.substring(0, index), "UTF-8")
+            val value = URLDecoder.decode(pair.substring(index + 1), "UTF-8")
+            if (key in result) return emptyMap()
+            result[key] = value
+        }
+        return result
+    }
 }
