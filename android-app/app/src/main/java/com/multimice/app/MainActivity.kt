@@ -112,6 +112,7 @@ private fun ControlUi() {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text("multimice", style = MaterialTheme.typography.headlineMedium)
+
             val headline = when {
                 status.startsWith("Connected") -> "Connected to $laptopName"
                 paired -> "Looking for your laptop…"
@@ -134,4 +135,119 @@ private fun ControlUi() {
                     port = port,
                     onPortChange = { port = it.filter(Char::isDigit).take(5) },
                     code = code,
-                    onCodeChange = {
+                    onCodeChange = { code = it.filter(Char::isDigit).take(6) },
+                    onConnect = { client.connect(laptopIp, port.toIntOrNull() ?: 47800, code) },
+                    advanced = advanced,
+                    onAdvanced = { advanced = !advanced },
+                    onScan = { scanner.launch(Intent(context, QrScannerActivity::class.java)) },
+                    onDisconnect = { client.disconnect() },
+                )
+            } else {
+                TrackpadScreen(
+                    client = client,
+                    onDisconnect = {
+                        client.disconnect()
+                        page = "Pair"
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PairScreen(
+    laptopIp: String,
+    onIpChange: (String) -> Unit,
+    port: String,
+    onPortChange: (String) -> Unit,
+    code: String,
+    onCodeChange: (String) -> Unit,
+    onConnect: () -> Unit,
+    advanced: Boolean,
+    onAdvanced: () -> Unit,
+    onScan: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    Text("Scan the QR code shown by multimice on your laptop. Both devices need the same Wi-Fi.")
+    Button(onClick = onScan) { Text("Scan QR to pair") }
+    Button(onClick = onAdvanced) {
+        Text(if (advanced) "Hide advanced options" else "Advanced: enter IP")
+    }
+    if (advanced) {
+        OutlinedTextField(
+            value = laptopIp,
+            onValueChange = onIpChange,
+            label = { Text("Laptop IP address") },
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = port,
+            onValueChange = onPortChange,
+            label = { Text("Port") },
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = code,
+            onValueChange = onCodeChange,
+            label = { Text("Pairing code or QR secret") },
+            singleLine = true,
+        )
+        Button(onClick = onConnect) { Text("Pair and connect") }
+    }
+    Button(onClick = onDisconnect) { Text("Disconnect") }
+}
+
+@Composable
+private fun TrackpadScreen(client: LanClient, onDisconnect: () -> Unit) {
+    Text("Drag to move. Tap for a left click. Drag with two fingers to scroll.")
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(380.dp)
+            .pointerInput(client) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    TrackpadMapper.reset()
+                    var moved = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val active = event.changes.filter { it.pressed }
+
+                        if (active.isEmpty()) {
+                            // Finger lifted without moving counts as a tap.
+                            if (!moved) client.tap()
+                            break
+                        }
+
+                        if (active.size >= 2) {
+                            val deltaY = active
+                                .map { it.position.y - it.previousPosition.y }
+                                .average()
+                                .toFloat()
+                            val amount = TrackpadMapper.scrollAmount(deltaY)
+                            if (amount != 0) {
+                                client.scroll(amount)
+                                moved = true
+                            }
+                        } else {
+                            val change = active[0]
+                            val (dx, dy) = TrackpadMapper.moveDelta(
+                                change.position.x - change.previousPosition.x,
+                                change.position.y - change.previousPosition.y,
+                            )
+                            if (dx != 0 || dy != 0) {
+                                client.move(dx, dy)
+                                moved = true
+                            }
+                        }
+
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            },
+    ) {
+        Text("Trackpad surface", Modifier.padding(16.dp))
+    }
+    Button(onClick = onDisconnect) { Text("Disconnect") }
+}
