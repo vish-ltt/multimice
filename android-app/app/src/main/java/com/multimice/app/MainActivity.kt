@@ -88,9 +88,11 @@ private fun ControlUi() {
     var confirmDisconnect by remember { mutableStateOf(false) }
     var paired by remember { mutableStateOf(pairingPrefs.getBoolean("auto-paired", false)) }
     var laptopName by remember { mutableStateOf(pairingPrefs.getString("laptop-name", "your laptop") ?: "your laptop") }
-    var page by remember { mutableStateOf(if (paired) "Trackpad" else "Pair") }
+    var pairingOpen by remember { mutableStateOf(false) }
+    var volume by remember { mutableStateOf(50) }
+    var muted by remember { mutableStateOf(false) }
 
-    val client = remember { LanClient(context) { status = it } }
+    val client = remember { LanClient(context, onVolume = { level, isMuted -> volume = level; muted = isMuted }) { status = it } }
 
     val discovery = remember(client) {
         LaptopDiscovery(context) { endpoint ->
@@ -134,7 +136,7 @@ private fun ControlUi() {
                 .putString("laptop-name", pairing.laptopName)
                 .apply()
             client.connect(pairing.host, pairing.port, pairing.secret)
-            page = "Trackpad"
+            pairingOpen = false
         }
     }
 
@@ -151,21 +153,28 @@ private fun ControlUi() {
     }
 
     MaterialTheme {
-        Box(Modifier.fillMaxSize().background(MultimiceColors.PageGrey).padding(16.dp)) {
+        Box(Modifier.fillMaxSize().background(MultimiceColors.PanelBrown)) {
             Column(
                 Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(32.dp))
                     .background(MultimiceColors.PanelBrown)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 36.dp, bottomEnd = 36.dp))
+                        .background(MultimiceColors.Slate).padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("MULTIMICE", Modifier.weight(1f), color = MultimiceColors.Ink, fontWeight = FontWeight.Black, fontSize = 28.sp)
+                    Text("●", color = MultimiceColors.Ink, fontSize = 30.sp)
+                }
                 StatusLine(headline, dotColor)
                 if (!connected && status.isNotBlank()) {
                     Text(status, color = MultimiceColors.White, fontSize = 12.sp)
                 }
 
-                // Top row: PAIR / QR and TRACK PAD
+                // Pairing and connection controls
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -175,19 +184,19 @@ private fun ControlUi() {
                         label = "PAIR\nQR",
                         color = MultimiceColors.Slate,
                         textColor = MultimiceColors.Ink,
-                        shape = RoundedCornerShape(40.dp),
-                        modifier = Modifier.size(width = 104.dp, height = 104.dp),
-                    ) { page = "Pair" }
+                        shape = RoundedCornerShape(28.dp),
+                        modifier = Modifier.size(width = 82.dp, height = 72.dp),
+                    ) { pairingOpen = true }
                     ControlButton(
-                        label = "TRACK PAD",
-                        color = MultimiceColors.Slate,
+                        label = "DISCONNECT",
+                        color = MultimiceColors.White,
                         textColor = MultimiceColors.Ink,
                         shape = RoundedCornerShape(50),
-                        modifier = Modifier.weight(1f).height(104.dp),
-                    ) { page = "Trackpad" }
+                        modifier = Modifier.weight(1f).height(56.dp),
+                    ) { confirmDisconnect = true }
                 }
 
-                // Second row: PrtSc and DISCONNECT
+                // Quick actions
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -197,16 +206,21 @@ private fun ControlUi() {
                         color = MultimiceColors.White,
                         textColor = MultimiceColors.Ink,
                         shape = CircleShape,
-                        modifier = Modifier.size(84.dp),
+                        modifier = Modifier.weight(1f).height(52.dp),
                     ) { client.key(10) }
-                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.width(10.dp))
                     ControlButton(
-                        label = "DISCONNECT",
+                        label = "copy",
                         color = MultimiceColors.White,
                         textColor = MultimiceColors.Ink,
                         shape = RoundedCornerShape(50),
-                        modifier = Modifier.width(190.dp).height(64.dp),
-                    ) { confirmDisconnect = true }
+                        modifier = Modifier.weight(1f).height(52.dp),
+                    ) { client.key(11) }
+                    Spacer(Modifier.width(10.dp))
+                    ControlButton(
+                        label = "paste", color = MultimiceColors.White, textColor = MultimiceColors.Ink,
+                        shape = RoundedCornerShape(50), modifier = Modifier.weight(1f).height(52.dp),
+                    ) { client.key(12) }
                 }
 
                 // Main card
@@ -218,21 +232,10 @@ private fun ControlUi() {
                         .background(MultimiceColors.PageGrey)
                         .padding(14.dp),
                 ) {
-                    if (page == "Pair") {
-                        PairContent(
-                            laptopIp = laptopIp,
-                            onIpChange = { laptopIp = it },
-                            port = port,
-                            onPortChange = { port = it.filter(Char::isDigit).take(5) },
-                            code = code,
-                            onCodeChange = { code = it.filter(Char::isDigit).take(6) },
-                            advanced = advanced,
-                            onAdvanced = { advanced = !advanced },
-                            onConnect = { client.connect(laptopIp, port.toIntOrNull() ?: 47800, code) },
-                            onScan = { scanner.launch(Intent(context, QrScannerActivity::class.java)) },
-                        )
-                    } else {
-                        TrackpadContent(client = client, connected = connected)
+                    TrackpadContent(client, connected, volume, muted) { level, isMuted ->
+                        volume = level
+                        muted = isMuted
+                        client.volume(level, isMuted)
                     }
                 }
 
@@ -277,12 +280,28 @@ private fun ControlUi() {
                 TextButton(onClick = {
                     confirmDisconnect = false
                     client.disconnect()
-                    page = "Pair"
+                    pairingOpen = false
                 }) { Text("Disconnect") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") }
             },
+        )
+    }
+
+    if (pairingOpen) {
+        AlertDialog(
+            onDismissRequest = { pairingOpen = false },
+            title = { Text("Pair laptop") },
+            text = {
+                PairContent(
+                    laptopIp, { laptopIp = it }, port, { port = it.filter(Char::isDigit).take(5) },
+                    code, { code = it }, advanced, { advanced = !advanced },
+                    { client.connect(laptopIp, port.toIntOrNull() ?: 47800, code); pairingOpen = false },
+                    { scanner.launch(Intent(context, QrScannerActivity::class.java)); pairingOpen = false },
+                )
+            },
+            confirmButton = { TextButton(onClick = { pairingOpen = false }) { Text("Close") } },
         )
     }
 }
@@ -388,7 +407,7 @@ private fun PairContent(
 }
 
 @Composable
-private fun TrackpadContent(client: LanClient, connected: Boolean) {
+private fun TrackpadContent(client: LanClient, connected: Boolean, volume: Int, muted: Boolean, onVolume: (Int, Boolean) -> Unit) {
     Column(
         Modifier.fillMaxSize().alpha(if (connected) 1f else 0.4f),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -400,7 +419,7 @@ private fun TrackpadContent(client: LanClient, connected: Boolean) {
             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                 TrackPadSurface(client)
             }
-            VolumeStrip(Modifier.fillMaxHeight())
+            VolumeStrip(Modifier.fillMaxHeight(), volume, muted, connected, onVolume)
         }
         TextPill(onSend = { client.typeText(it) })
     }
@@ -482,12 +501,16 @@ private fun TrackPadSurface(client: LanClient) {
 }
 
 @Composable
-private fun VolumeStrip(modifier: Modifier) {
-    var volume by remember { mutableStateOf(0.5f) }
-    var muted by remember { mutableStateOf(false) }
+private fun VolumeStrip(modifier: Modifier, level: Int, muted: Boolean, connected: Boolean, onVolume: (Int, Boolean) -> Unit) {
+    val volume = level.coerceIn(0, 100) / 100f
+    val currentLevel by androidx.compose.runtime.rememberUpdatedState(level)
+    val currentMuted by androidx.compose.runtime.rememberUpdatedState(muted)
+    val sendVolume by androidx.compose.runtime.rememberUpdatedState(onVolume)
     var dragging by remember { mutableStateOf(false) }
     var showing by remember { mutableStateOf(false) }
     var trackHeight by remember { mutableStateOf(1f) }
+    var dragLevel by remember { mutableStateOf(0f) }
+    var lastSentAt by remember { mutableStateOf(0L) }
 
     // Fade the strip out a moment after the finger lifts.
     LaunchedEffect(dragging, showing) {
@@ -501,24 +524,36 @@ private fun VolumeStrip(modifier: Modifier) {
         modifier
             .width(56.dp)
             .onSizeChanged { trackHeight = it.height.coerceAtLeast(1).toFloat() }
-            .pointerInput(Unit) {
+            .pointerInput(connected) {
                 detectTapGestures(onTap = {
-                    muted = !muted
-                    showing = true
+                    if (connected) {
+                        sendVolume(currentLevel, !currentMuted)
+                        showing = true
+                    }
                 })
             }
-            .pointerInput(Unit) {
+            .pointerInput(connected) {
                 detectVerticalDragGestures(
                     onDragStart = {
                         dragging = true
                         showing = true
+                        dragLevel = currentLevel.toFloat()
                     },
-                    onDragEnd = { dragging = false },
+                    onDragEnd = {
+                        if (connected) sendVolume(dragLevel.toInt().coerceIn(0, 100), false)
+                        dragging = false
+                    },
                     onDragCancel = { dragging = false },
                     onVerticalDrag = { change, amount ->
                         change.consume()
-                        volume = (volume - amount / trackHeight).coerceIn(0f, 1f)
-                        muted = false
+                        if (connected) {
+                            dragLevel = (dragLevel - amount / trackHeight * 100).coerceIn(0f, 100f)
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastSentAt >= 33) {
+                                sendVolume(dragLevel.toInt(), false)
+                                lastSentAt = now
+                            }
+                        }
                     },
                 )
             },

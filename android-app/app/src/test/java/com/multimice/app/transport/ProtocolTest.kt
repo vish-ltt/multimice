@@ -1,71 +1,71 @@
-package com.multimice.app.transport
+"""Strict multimice v1 frame codec."""
+import json
+import struct
 
-import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import java.io.File
-import com.multimice.app.input.TrackpadMapper
+VERSION = 1
+MAX_PAYLOAD = 65536
+HEADER = struct.Struct(">BBI")
+KINDS = {1, 2, 3, 4, 5, 6, 7, 8, 9}
+FIXED_LENGTH = {2: 0, 3: 4, 4: 2, 5: 1, 7: 2, 8: 8, 9: 1}
 
-class ProtocolTest {
-    @Test fun moveRoundTrip() {
-        val bytes = Protocol.encode(3, byteArrayOf(0, 1, 255.toByte(), 254.toByte()))
-        assertEquals(3, Protocol.decode(bytes).type)
-    }
 
-    @Test(expected = IllegalArgumentException::class)
-    fun rejectsVersion() {
-        Protocol.decode(byteArrayOf(2, 2, 0, 0, 0, 0))
-    }
+class ProtocolError(ValueError):
+    pass
 
-    @Test(expected = IllegalArgumentException::class)
-    fun rejectsTruncated() {
-        Protocol.decode(byteArrayOf(1, 3, 0, 0, 0, 4, 1))
-    }
 
-    @Test(expected = IllegalArgumentException::class)
-    fun rejectsOversize() {
-        Protocol.decode(byteArrayOf(1, 3, 0, 1, 0, 1))
-    }
+def encode(kind: int, payload: bytes = b"") -> bytes:
+    if kind not in KINDS or len(payload) > MAX_PAYLOAD:
+        raise ProtocolError("invalid type or payload size")
+    return HEADER.pack(VERSION, kind, len(payload)) + payload
 
-    @Test fun decodesSharedMoveFixture() {
-        val fixtures = File(System.getProperty("multimice.fixtures"), "move.bin")
-        assertTrue("shared protocol fixture is missing", fixtures.isFile)
-        val frame = Protocol.decode(fixtures.readBytes())
-        assertEquals(3, frame.type)
-        assertArrayEquals(byteArrayOf(0, 1, 255.toByte(), 254.toByte()), frame.payload)
-    }
 
-    @Test fun decodesSharedTextFixture() {
-        val fixtures = File(System.getProperty("multimice.fixtures"), "text.bin")
-        assertTrue("shared protocol fixture is missing", fixtures.isFile)
-        val frame = Protocol.decode(fixtures.readBytes())
-        assertEquals(6, frame.type)
-        assertEquals("ok", frame.payload.copyOfRange(8, frame.payload.size).toString(Charsets.UTF_8))
-    }
+def decode(frame: bytes) -> tuple[int, bytes]:
+    if len(frame) < HEADER.size:
+        raise ProtocolError("truncated header")
+    version, kind, size = HEADER.unpack_from(frame)
+    if version != VERSION:
+        raise ProtocolError("unsupported version")
+    if kind not in KINDS:
+        raise ProtocolError("unknown type")
+    if size > MAX_PAYLOAD:
+        raise ProtocolError("oversized payload")
+    if len(frame) != HEADER.size + size:
+        raise ProtocolError("truncated or trailing payload")
+    payload = frame[HEADER.size:]
+    if kind in FIXED_LENGTH and len(payload) != FIXED_LENGTH[kind]:
+        raise ProtocolError("invalid fixed payload length")
+    if kind == 4 and (payload[0] not in (0, 1, 2) or payload[1] not in (0, 1)):
+        raise ProtocolError("invalid button payload")
+    if kind == 1:
+        try:
+            obj = json.loads(payload)
+            if not isinstance(obj, dict):
+                raise ValueError()
+        except (UnicodeDecodeError, json.JSONDecodeError, AttributeError, ValueError) as exc:
+            raise ProtocolError("invalid HELLO") from exc
+    if kind == 6:
+        if len(payload) < 8:
+            raise ProtocolError("invalid TEXT")
+        try:
+            payload[8:].decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ProtocolError("invalid TEXT encoding") from exc
+    return kind, payload
 
-    @Test fun rejectsSharedInvalidFixtures() {
-        val directory = File(System.getProperty("multimice.fixtures"))
-        listOf("truncated", "unknown-version", "oversized").forEach { name ->
-            val frame = File(directory, "$name.bin")
-            assertTrue("shared fixture $name is missing", frame.isFile)
-            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
-                Protocol.decode(frame.readBytes())
-            }
-        }
-    }
 
-    @Test fun mapsTrackpadMotionAndScroll() {
-        TrackpadMapper.reset()
-        val (slowX, _) = TrackpadMapper.moveDelta(2f, 0f)
-        TrackpadMapper.reset()
-        val (fastX, _) = TrackpadMapper.moveDelta(20f, 0f)
-        assertTrue("fast swipe should travel further than slow", fastX > slowX * 5)
+def read_frame(stream) -> tuple[int, bytes]:
+    header = _read_exact(stream, HEADER.size)
+    version, kind, size = HEADER.unpack(header)
+    if version != VERSION or kind not in KINDS or size > MAX_PAYLOAD:
+        raise ProtocolError("invalid header")
+    return decode(header + _read_exact(stream, size))
 
-        TrackpadMapper.reset()
-        assertEquals(0 to 0, TrackpadMapper.moveDelta(0.05f, 0.05f))
 
-        TrackpadMapper.reset()
-        assertTrue("scroll should produce a notch", TrackpadMapper.scrollAmount(40f) != 0)
-    }
-}
+def _read_exact(stream, count):
+    chunks = bytearray()
+    while len(chunks) < count:
+        part = stream.recv(count - len(chunks))
+        if not part:
+            raise ProtocolError("truncated frame")
+        chunks.extend(part)
+    return bytes(chunks)

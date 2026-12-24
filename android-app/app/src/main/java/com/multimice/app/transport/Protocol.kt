@@ -10,7 +10,7 @@ data class Frame(val type: Int, val payload: ByteArray)
 
 object Protocol {
     const val MAX_PAYLOAD = 65536
-    private val valid = setOf(1, 2, 3, 4, 5, 6, 7, 8, 9)
+    private val valid = setOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
 
     fun encode(type: Int, payload: ByteArray = byteArrayOf()): ByteArray {
         require(type in valid && payload.size <= MAX_PAYLOAD)
@@ -33,6 +33,7 @@ object Protocol {
             4 -> require(length == 2 && (payload[0].toInt() and 255) in 0..2 && (payload[1].toInt() and 255) in 0..1)
             5, 7, 9 -> require(length == 1)
             8 -> require(length == 8)
+            10 -> require(length == 2 && (payload[0].toInt() and 255) <= 100 && (payload[1].toInt() and 255) <= 1)
             6 -> {
                 require(length >= 8)
                 Charsets.UTF_8.newDecoder()
@@ -71,6 +72,8 @@ object Protocol {
     fun scroll(amount: Int) = encode(5, byteArrayOf(amount.coerceIn(-127, 127).toByte()))
 
     fun hscroll(amount: Int) = encode(9, byteArrayOf(amount.coerceIn(-127, 127).toByte()))
+
+    fun volume(level: Int, muted: Boolean) = encode(10, byteArrayOf(level.coerceIn(0, 100).toByte(), (if (muted) 1 else 0).toByte()))
 
     /** key: 1 Backspace, 2 Tab, 3 Enter, 4 Escape, 5 Left, 6 Up, 7 Right, 8 Down, 9 Delete. */
     fun key(code: Int) = encode(7, byteArrayOf(code.toByte()))

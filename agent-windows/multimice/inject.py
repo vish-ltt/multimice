@@ -112,6 +112,17 @@ class Injector:
 
     def key(self, code):
         code = int(code)
+        if code in (11, 12):
+            with self._lock:
+                if self.enabled:
+                    vk = 0x43 if code == 11 else 0x56
+                    self._send([
+                        INPUT(type=1, ki=KEYBDINPUT(0x11, 0, 0, 0, 0)),
+                        INPUT(type=1, ki=KEYBDINPUT(vk, 0, 0, 0, 0)),
+                        INPUT(type=1, ki=KEYBDINPUT(vk, 0, KEYEVENTF_KEYUP, 0, 0)),
+                        INPUT(type=1, ki=KEYBDINPUT(0x11, 0, KEYEVENTF_KEYUP, 0, 0)),
+                    ])
+            return
         if code not in SPECIAL_KEYS:
             raise ValueError("unsupported key")
         vk = SPECIAL_KEYS[code]

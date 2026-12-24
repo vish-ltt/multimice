@@ -30,7 +30,7 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 import javax.security.auth.x500.X500Principal
 
-class LanClient(context: Context, private val status: (String) -> Unit) {
+class LanClient(context: Context, private val onVolume: (Int, Boolean) -> Unit = { _, _ -> }, private val status: (String) -> Unit) {
     private val prefs = context.applicationContext
         .getSharedPreferences("multimice-pairing", Context.MODE_PRIVATE)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -101,6 +101,8 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
     // Keyboard
     /** key: 1 Backspace, 2 Tab, 3 Enter, 4 Escape, 5 Left, 6 Up, 7 Right, 8 Down, 9 Delete. */
     fun key(code: Int) = sendAsync(Protocol.key(code))
+
+    fun volume(level: Int, muted: Boolean) = sendAsync(Protocol.volume(level, muted))
 
     /** Types text on the laptop. Each call gets a new ID, so it is never typed twice. */
     fun typeText(text: String) {
@@ -200,6 +202,12 @@ class LanClient(context: Context, private val status: (String) -> Unit) {
 
         while (session == generation && !client.isClosed) {
             val frame = Protocol.read(client.inputStream)
+            if (frame.type == 10) {
+                val level = frame.payload[0].toInt() and 255
+                val muted = frame.payload[1].toInt() != 0
+                mainHandler.post { onVolume(level, muted) }
+                continue
+            }
             if (frame.type != 2 && frame.type != 8) {
                 throw IllegalStateException("unexpected laptop frame ${frame.type}")
             }
