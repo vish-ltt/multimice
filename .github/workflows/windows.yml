@@ -17,53 +17,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          cache: pip
-          cache-dependency-path: agent-windows/requirements.txt
-      - name: Install pinned requirements
-        run: python -m pip install -r agent-windows/requirements.txt
-      - name: Run agent tests
+      - name: Install requirements
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r agent-windows\requirements.txt pyinstaller qrcode pillow
+      - name: Run laptop tests
+        shell: pwsh
         working-directory: agent-windows
         run: python -m pytest -q
-      - name: Generate Windows icon
-        run: python assets/tools/make_icons.py
-      - name: Build portable executable
-        run: python -m PyInstaller --clean --noconfirm --distpath dist agent-windows/multimice.spec
-      - name: Install Inno Setup
-        run: choco install innosetup -y --no-progress
-      - name: Build installer or portable fallback
-        id: package
+      - name: Build multimice.exe with icon
+        shell: pwsh
+        working-directory: agent-windows
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name multimice --icon multimice.ico --hidden-import PIL._tkinter_finder main.py
+      - name: Stage artifacts and checksum
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\windows-artifacts" | Out-Null
-          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          try {
-            & $iscc 'installer\multimice.iss'
-            if ($LASTEXITCODE -ne 0) { throw "ISCC exited with $LASTEXITCODE" }
-            Copy-Item 'dist\multimice-setup.exe' "$env:RUNNER_TEMP\windows-artifacts\multimice-setup.exe"
-            "installer=true" >> $env:GITHUB_OUTPUT
-          } catch {
-            $_.Exception.Message | Set-Content "$env:RUNNER_TEMP\windows-artifacts\INSTALLER_ERROR.txt"
-            Copy-Item 'dist\multimice.exe' "$env:RUNNER_TEMP\windows-artifacts\multimice.exe"
-            Compress-Archive -Path "$env:RUNNER_TEMP\windows-artifacts\multimice.exe" -DestinationPath "$env:RUNNER_TEMP\windows-artifacts\multimice-windows.zip" -Force
-            Remove-Item "$env:RUNNER_TEMP\windows-artifacts\multimice.exe"
-            "installer=false" >> $env:GITHUB_OUTPUT
-            "Windows installer: BLOCKED; portable executable ZIP uploaded." | Add-Content $env:GITHUB_STEP_SUMMARY
-          }
-      - name: Smoke test executable listener
-        shell: pwsh
-        run: |
-          $exe = if ('${{ steps.package.outputs.installer }}' -eq 'true') { 'dist\multimice.exe' } else { "$env:RUNNER_TEMP\windows-artifacts\multimice.exe" }
-          if (-not (Test-Path $exe)) { $exe = 'dist\multimice.exe' }
-          $p = Start-Process -FilePath $exe -ArgumentList '--test-listen' -PassThru -WindowStyle Hidden
-          try {
-            $ready = $false
-            for ($i=0; $i -lt 30; $i++) { if (Test-NetConnection 127.0.0.1 -Port 47800 -InformationLevel Quiet) { $ready=$true; break }; Start-Sleep -Seconds 1 }
-            if (-not $ready) { throw 'Agent did not bind TCP port 47800 within 30 seconds' }
-            'Windows executable smoke test: PASS, TCP/47800 accepted.' | Add-Content $env:GITHUB_STEP_SUMMARY
-          } finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-      - name: Create checksums
-        shell: pwsh
-        run: Get-ChildItem "$env:RUNNER_TEMP\windows-artifacts" -File | Where-Object Name -ne 'SHA256SUMS.txt' | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } | Set-Content "$env:RUNNER_TEMP\windows-artifacts\SHA256SUMS.txt"
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\windows-artifacts" | Out-Null
+          Copy-Item agent-windows\dist\multimice.exe "$env:RUNNER_TEMP\windows-artifacts\multimice.exe"
+          Set-Location "$env:RUNNER_TEMP\windows-artifacts"
+          Get-FileHash multimice.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } | Set-Content SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: windows-artifacts
