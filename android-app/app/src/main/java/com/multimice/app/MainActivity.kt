@@ -7,20 +7,40 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -28,15 +48,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.multimice.app.input.TrackpadMapper
 import com.multimice.app.transport.LanClient
 import com.multimice.app.transport.LaptopDiscovery
 import com.multimice.app.transport.PairingQrParser
+import com.multimice.app.ui.MultimiceColors
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,10 +84,11 @@ private fun ControlUi() {
     var port by remember { mutableStateOf("47800") }
     var code by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Disconnected") }
-    var page by remember { mutableStateOf("Pair") }
     var advanced by remember { mutableStateOf(false) }
+    var confirmDisconnect by remember { mutableStateOf(false) }
     var paired by remember { mutableStateOf(pairingPrefs.getBoolean("auto-paired", false)) }
     var laptopName by remember { mutableStateOf(pairingPrefs.getString("laptop-name", "your laptop") ?: "your laptop") }
+    var page by remember { mutableStateOf(if (paired) "Trackpad" else "Pair") }
 
     val client = remember { LanClient(context) { status = it } }
 
@@ -103,111 +134,286 @@ private fun ControlUi() {
                 .putString("laptop-name", pairing.laptopName)
                 .apply()
             client.connect(pairing.host, pairing.port, pairing.secret)
+            page = "Trackpad"
         }
     }
 
+    val connected = status.startsWith("Connected")
+    val headline = when {
+        connected -> "Connected to $laptopName"
+        paired -> "Reconnecting to $laptopName…"
+        else -> "Not paired yet"
+    }
+    val dotColor = when {
+        connected -> Color(0xFF2E9E5B)
+        paired -> Color(0xFFE0A100)
+        else -> Color(0xFFD64545)
+    }
+
     MaterialTheme {
-        Column(
-            Modifier.fillMaxSize().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Text("multimice", style = MaterialTheme.typography.headlineMedium)
+        Box(Modifier.fillMaxSize().background(MultimiceColors.PageGrey).padding(16.dp)) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(32.dp))
+                    .background(MultimiceColors.PanelBrown)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                StatusLine(headline, dotColor)
+                if (!connected && status.isNotBlank()) {
+                    Text(status, color = MultimiceColors.White, fontSize = 12.sp)
+                }
 
-            val headline = when {
-                status.startsWith("Connected") -> "Connected to $laptopName"
-                paired -> "Looking for your laptop…"
-                else -> "Not paired yet"
-            }
-            Text(headline, style = MaterialTheme.typography.bodyLarge)
-            if (!status.startsWith("Connected")) {
-                Text(status, style = MaterialTheme.typography.bodySmall)
-            }
+                // Top row: PAIR / QR and TRACK PAD
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ControlButton(
+                        label = "PAIR\nQR",
+                        color = MultimiceColors.Slate,
+                        textColor = MultimiceColors.Ink,
+                        shape = RoundedCornerShape(40.dp),
+                        modifier = Modifier.size(width = 104.dp, height = 104.dp),
+                    ) { page = "Pair" }
+                    ControlButton(
+                        label = "TRACK PAD",
+                        color = MultimiceColors.Slate,
+                        textColor = MultimiceColors.Ink,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1f).height(104.dp),
+                    ) { page = "Trackpad" }
+                }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { page = "Pair" }) { Text("Pair") }
-                Button(onClick = { page = "Trackpad" }) { Text("Trackpad") }
-            }
+                // Second row: PrtSc and DISCONNECT
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ControlButton(
+                        label = "PrtSc",
+                        color = MultimiceColors.White,
+                        textColor = MultimiceColors.Ink,
+                        shape = CircleShape,
+                        modifier = Modifier.size(84.dp),
+                    ) { client.key(10) }
+                    Spacer(Modifier.weight(1f))
+                    ControlButton(
+                        label = "DISCONNECT",
+                        color = MultimiceColors.White,
+                        textColor = MultimiceColors.Ink,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.width(190.dp).height(64.dp),
+                    ) { confirmDisconnect = true }
+                }
 
-            if (page == "Pair") {
-                PairScreen(
-                    laptopIp = laptopIp,
-                    onIpChange = { laptopIp = it },
-                    port = port,
-                    onPortChange = { port = it.filter(Char::isDigit).take(5) },
-                    code = code,
-                    onCodeChange = { code = it.filter(Char::isDigit).take(6) },
-                    onConnect = { client.connect(laptopIp, port.toIntOrNull() ?: 47800, code) },
-                    advanced = advanced,
-                    onAdvanced = { advanced = !advanced },
-                    onScan = { scanner.launch(Intent(context, QrScannerActivity::class.java)) },
-                    onDisconnect = { client.disconnect() },
-                )
-            } else {
-                TrackpadScreen(
-                    client = client,
-                    onDisconnect = {
-                        client.disconnect()
-                        page = "Pair"
-                    },
-                )
+                // Main card
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(MultimiceColors.PageGrey)
+                        .padding(14.dp),
+                ) {
+                    if (page == "Pair") {
+                        PairContent(
+                            laptopIp = laptopIp,
+                            onIpChange = { laptopIp = it },
+                            port = port,
+                            onPortChange = { port = it.filter(Char::isDigit).take(5) },
+                            code = code,
+                            onCodeChange = { code = it.filter(Char::isDigit).take(6) },
+                            advanced = advanced,
+                            onAdvanced = { advanced = !advanced },
+                            onConnect = { client.connect(laptopIp, port.toIntOrNull() ?: 47800, code) },
+                            onScan = { scanner.launch(Intent(context, QrScannerActivity::class.java)) },
+                        )
+                    } else {
+                        TrackpadContent(client = client, connected = connected)
+                    }
+                }
+
+                // Bottom row: ENTER, TAB, ESC
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ControlButton(
+                        label = "ENTER",
+                        color = MultimiceColors.Slate,
+                        textColor = MultimiceColors.Ink,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.weight(1.2f).height(72.dp),
+                    ) { client.key(3) }
+                    ControlButton(
+                        label = "TAB",
+                        color = MultimiceColors.Slate,
+                        textColor = MultimiceColors.Ink,
+                        shape = CircleShape,
+                        modifier = Modifier.size(72.dp),
+                    ) { client.key(2) }
+                    ControlButton(
+                        label = "ESC",
+                        color = MultimiceColors.Slate,
+                        textColor = MultimiceColors.Ink,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1.2f).height(72.dp),
+                    ) { client.key(4) }
+                }
             }
         }
+    }
+
+    if (confirmDisconnect) {
+        AlertDialog(
+            onDismissRequest = { confirmDisconnect = false },
+            title = { Text("Disconnect?") },
+            text = { Text("The laptop will stop receiving input from this phone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDisconnect = false
+                    client.disconnect()
+                    page = "Pair"
+                }) { Text("Disconnect") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") }
+            },
+        )
     }
 }
 
 @Composable
-private fun PairScreen(
+private fun StatusLine(text: String, dot: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
+        Spacer(Modifier.width(8.dp))
+        Text(text, color = MultimiceColors.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun ControlButton(
+    label: String,
+    color: Color,
+    textColor: Color,
+    shape: Shape,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier,
+        shape = shape,
+        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = textColor),
+    ) {
+        Text(label, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, fontSize = 15.sp)
+    }
+}
+
+@Composable
+private fun PairContent(
     laptopIp: String,
     onIpChange: (String) -> Unit,
     port: String,
     onPortChange: (String) -> Unit,
     code: String,
     onCodeChange: (String) -> Unit,
-    onConnect: () -> Unit,
     advanced: Boolean,
     onAdvanced: () -> Unit,
+    onConnect: () -> Unit,
     onScan: () -> Unit,
-    onDisconnect: () -> Unit,
 ) {
-    Text("Scan the QR code shown by multimice on your laptop. Both devices need the same Wi-Fi.")
-    Button(onClick = onScan) { Text("Scan QR to pair") }
-    Button(onClick = onAdvanced) {
-        Text(if (advanced) "Hide advanced options" else "Advanced: enter IP")
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            "Scan the QR code on your laptop. Both devices need the same Wi-Fi.",
+            color = MultimiceColors.Ink,
+            fontSize = 14.sp,
+        )
+        ControlButton(
+            label = "SCAN QR TO PAIR",
+            color = MultimiceColors.Slate,
+            textColor = MultimiceColors.Ink,
+            shape = RoundedCornerShape(50),
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            onClick = onScan,
+        )
+        ControlButton(
+            label = if (advanced) "HIDE ADVANCED" else "ADVANCED: ENTER IP",
+            color = MultimiceColors.White,
+            textColor = MultimiceColors.Ink,
+            shape = RoundedCornerShape(50),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            onClick = onAdvanced,
+        )
+        if (advanced) {
+            OutlinedTextField(
+                value = laptopIp,
+                onValueChange = onIpChange,
+                label = { Text("Laptop IP address") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = port,
+                onValueChange = onPortChange,
+                label = { Text("Port") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = code,
+                onValueChange = onCodeChange,
+                label = { Text("Pairing code or QR secret") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            ControlButton(
+                label = "PAIR AND CONNECT",
+                color = MultimiceColors.Slate,
+                textColor = MultimiceColors.Ink,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                onClick = onConnect,
+            )
+        }
     }
-    if (advanced) {
-        OutlinedTextField(
-            value = laptopIp,
-            onValueChange = onIpChange,
-            label = { Text("Laptop IP address") },
-            singleLine = true,
-        )
-        OutlinedTextField(
-            value = port,
-            onValueChange = onPortChange,
-            label = { Text("Port") },
-            singleLine = true,
-        )
-        OutlinedTextField(
-            value = code,
-            onValueChange = onCodeChange,
-            label = { Text("Pairing code or QR secret") },
-            singleLine = true,
-        )
-        Button(onClick = onConnect) { Text("Pair and connect") }
-    }
-    Button(onClick = onDisconnect) { Text("Disconnect") }
 }
 
 @Composable
-private fun TrackpadScreen(client: LanClient, onDisconnect: () -> Unit) {
-    var typed by remember { mutableStateOf("") }
+private fun TrackpadContent(client: LanClient, connected: Boolean) {
+    Column(
+        Modifier.fillMaxSize().alpha(if (connected) 1f else 0.4f),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            Modifier.weight(1f).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                TrackPadSurface(client)
+            }
+            VolumeStrip(Modifier.fillMaxHeight())
+        }
+        TextPill(onSend = { client.typeText(it) })
+    }
+}
 
-    Text("Drag to move. Tap = left click. Two-finger tap = right click. Three-finger tap = middle click. Double-tap then drag = drag.")
-
+@Composable
+private fun TrackPadSurface(client: LanClient) {
     Box(
         Modifier
             .fillMaxWidth()
-            .height(340.dp)
+            .aspectRatio(1f)
+            .clip(CircleShape)
+            .background(MultimiceColors.Slate)
             .pointerInput(client) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -221,7 +427,7 @@ private fun TrackpadScreen(client: LanClient, onDisconnect: () -> Unit) {
                         client.pressButton(0, true)
                     }
                     while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val event = awaitPointerEvent()
                         val active = event.changes.filter { it.pressed }
                         fingers = maxOf(fingers, active.size)
 
@@ -269,37 +475,136 @@ private fun TrackpadScreen(client: LanClient, onDisconnect: () -> Unit) {
                     }
                 }
             },
+        contentAlignment = Alignment.Center,
     ) {
-        Text("Trackpad surface", Modifier.padding(16.dp))
+        Text("TRACK PAD", color = MultimiceColors.Muted, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+    }
+}
+
+@Composable
+private fun VolumeStrip(modifier: Modifier) {
+    var volume by remember { mutableStateOf(0.5f) }
+    var muted by remember { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf(false) }
+    var showing by remember { mutableStateOf(false) }
+    var trackHeight by remember { mutableStateOf(1f) }
+
+    // Fade the strip out a moment after the finger lifts.
+    LaunchedEffect(dragging, showing) {
+        if (showing && !dragging) {
+            delay(700)
+            showing = false
+        }
     }
 
-    OutlinedTextField(
-        value = typed,
-        onValueChange = { newValue ->
-            if (newValue.length > typed.length) {
-                client.typeText(newValue.substring(typed.length))
-            } else if (newValue.length < typed.length) {
-                repeat(typed.length - newValue.length) { client.key(1) }
+    Box(
+        modifier
+            .width(56.dp)
+            .onSizeChanged { trackHeight = it.height.coerceAtLeast(1).toFloat() }
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = {
+                    muted = !muted
+                    showing = true
+                })
             }
-            typed = newValue
-        },
-        label = { Text("Type here (sent to laptop)") },
-        modifier = Modifier.fillMaxWidth(),
-    )
-
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { client.key(3) }) { Text("Enter") }
-        Button(onClick = { client.key(2) }) { Text("Tab") }
-        Button(onClick = { client.key(4) }) { Text("Esc") }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        dragging = true
+                        showing = true
+                    },
+                    onDragEnd = { dragging = false },
+                    onDragCancel = { dragging = false },
+                    onVerticalDrag = { change, amount ->
+                        change.consume()
+                        volume = (volume - amount / trackHeight).coerceIn(0f, 1f)
+                        muted = false
+                    },
+                )
+            },
+    ) {
+        AnimatedVisibility(
+            visible = showing,
+            modifier = Modifier.fillMaxSize(),
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(600)),
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .align(Alignment.Center)
+                        .width(44.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(MultimiceColors.Slate),
+                )
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (dragging) {
+                        Text(
+                            "${(volume * 100).toInt()}%",
+                            color = MultimiceColors.Ink,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Spacer(Modifier.weight((1f - volume).coerceAtLeast(0.001f)))
+                    Box(
+                        Modifier
+                            .width(56.dp)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(MultimiceColors.PanelBrown),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (muted) {
+                            Text("MUTE", color = MultimiceColors.White, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                        }
+                    }
+                    Spacer(Modifier.weight(volume.coerceAtLeast(0.001f)))
+                }
+            }
+        }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { client.key(5) }) { Text("←") }
-        Button(onClick = { client.key(6) }) { Text("↑") }
-        Button(onClick = { client.key(8) }) { Text("↓") }
-        Button(onClick = { client.key(7) }) { Text("→") }
-    }
+}
 
-    Button(onClick = onDisconnect) { Text("Disconnect") }
+@Composable
+private fun TextPill(onSend: (String) -> Unit) {
+    var draft by remember { mutableStateOf("") }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(50))
+            .background(MultimiceColors.White)
+            .padding(start = 6.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = draft,
+            onValueChange = { draft = it },
+            placeholder = { Text("TEXT", color = MultimiceColors.Muted) },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+            shape = RoundedCornerShape(50),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MultimiceColors.White,
+                unfocusedContainerColor = MultimiceColors.White,
+                focusedBorderColor = Color.Transparent,
+                unfocusedBorderColor = Color.Transparent,
+            ),
+        )
+        ControlButton(
+            label = "SEND",
+            color = MultimiceColors.Slate,
+            textColor = MultimiceColors.Ink,
+            shape = RoundedCornerShape(50),
+            modifier = Modifier.height(48.dp),
+        ) {
+            if (draft.isNotEmpty()) {
+                onSend(draft)
+                draft = ""
+            }
+        }
+    }
 }
 
 private var lastTapTime = 0L

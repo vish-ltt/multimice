@@ -28,6 +28,7 @@ SPECIAL_KEYS = {
     7: 0x27,   # Right
     8: 0x28,   # Down
     9: 0x2E,   # Delete
+    10: 0x2C,  # PrtSc
 }
 
 
