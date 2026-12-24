@@ -26,6 +26,7 @@ from cryptography.x509.oid import NameOID
 from . import inject
 from .pairing import PairingStore
 from .protocol import HEADER, KINDS, MAX_PAYLOAD, ProtocolError, decode, encode
+from .volume import Volume
 
 PORT = 47800
 HEARTBEAT_SECONDS = 0.5
@@ -72,10 +73,6 @@ def make_server_context(certfile, keyfile):
 def verify_pairing(candidate, expected):
     import hmac
     return hmac.compare_digest(str(candidate), str(expected))
-
-
-def peer_fingerprint(tls_socket):
-    return hashlib.sha256(tls_socket.getpeercert(binary_form=True)).hexdigest()
 
 
 class FrameReader:
@@ -183,6 +180,7 @@ class ControlTCPServer(socketserver.ThreadingTCPServer):
         self.tls_context = tls_context
         self.store = PairingStore(state_dir)
         self.controller = controller or inject.Injector()
+        self.volume = Volume()
         self.on_status = on_status or (lambda connected: None)
         self._active_lock = threading.Lock()
         self._active_fingerprints: set[str] = set()
@@ -267,6 +265,10 @@ class _Handler(socketserver.BaseRequestHandler):
                     self.server.controller.key(payload[0])
                 elif kind == 9:
                     self.server.controller.hscroll(struct.unpack(">b", payload)[0])
+                elif kind == 10:
+                    level, muted = payload[0], payload[1]
+                    self.server.volume.set_level(level)
+                    self.server.volume.set_mute(bool(muted))
                 elif kind == 6:
                     utterance_id = struct.unpack(">Q", payload[:8])[0]
                     with self.server._text_lock:
