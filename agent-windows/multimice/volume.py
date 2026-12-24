@@ -3,47 +3,74 @@ from __future__ import annotations
 
 import threading
 
+_import_error = None
 try:
+    import comtypes
     from ctypes import cast, POINTER
     from comtypes import CLSCTX_ALL
     from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-except ImportError:  # keeps the rest of the laptop app working without pycaw
+except Exception as exc:  # pycaw or comtypes missing, or not on Windows
     AudioUtilities = None
+    _import_error = f"{type(exc).__name__}: {exc}"
+
+# Each thread needs its own COM endpoint, because the server handles phones on separate threads.
+_local = threading.local()
 
 
 class Volume:
-    """Reads and sets the default speaker's master volume. Values are 0-100."""
+    """Reads and sets the default speaker's master volume. Levels are 0-100."""
 
     def __init__(self):
-        self._lock = threading.Lock()
-        self._endpoint = None
+        self._last_error = None
 
-    def _get_endpoint(self):
-        if AudioUtilities is None:
-            return None
-        if self._endpoint is None:
-            speakers = AudioUtilities.GetSpeakers()
-            interface = speakers.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-            self._endpoint = cast(interface, POINTER(IAudioEndpointVolume))
-        return self._endpoint
+    @property
+    def available(self) -> bool:
+        return AudioUtilities is not None
 
-    def get(self) -> tuple[int, bool]:
-        with self._lock:
-            endpoint = self._get_endpoint()
-            if endpoint is None:
-                return 0, False
-            level = round(endpoint.GetMasterVolumeLevelScalar() * 100)
-            return int(level), bool(endpoint.GetMute())
+    @property
+    def error(self):
+        return _import_error or self._last_error
 
-    def set_level(self, percent: int) -> None:
+    def _endpoint(self):
+        endpoint = getattr(_local, "endpoint", None)
+        if endpoint is None:
+            comtypes.CoInitialize()
+            device = AudioUtilities.GetSpeakers()
+            if hasattr(device, "EndpointVolume"):
+                endpoint = device.EndpointVolume
+            else:
+                interface = device.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+                endpoint = cast(interface, POINTER(IAudioEndpointVolume))
+            _local.endpoint = endpoint
+        return endpoint
+
+    def get(self):
+        if not self.available:
+            return 0, False
+        try:
+            endpoint = self._endpoint()
+            return round(endpoint.GetMasterVolumeLevelScalar() * 100), bool(endpoint.GetMute())
+        except Exception as exc:
+            self._fail(exc)
+            return 0, False
+
+    def set_level(self, percent):
+        if not self.available:
+            return
         percent = max(0, min(100, int(percent)))
-        with self._lock:
-            endpoint = self._get_endpoint()
-            if endpoint is not None:
-                endpoint.SetMasterVolumeLevelScalar(percent / 100.0, None)
+        try:
+            self._endpoint().SetMasterVolumeLevelScalar(percent / 100.0, None)
+        except Exception as exc:
+            self._fail(exc)
 
-    def set_mute(self, muted: bool) -> None:
-        with self._lock:
-            endpoint = self._get_endpoint()
-            if endpoint is not None:
-                endpoint.SetMute(1 if muted else 0, None)
+    def set_mute(self, muted):
+        if not self.available:
+            return
+        try:
+            self._endpoint().SetMute(1 if muted else 0, None)
+        except Exception as exc:
+            self._fail(exc)
+
+    def _fail(self, exc):
+        self._last_error = f"{type(exc).__name__}: {exc}"
+        _local.endpoint = None

@@ -31,6 +31,7 @@ from .volume import Volume
 PORT = 47800
 HEARTBEAT_SECONDS = 0.5
 OFFLINE_SECONDS = 2.0
+VOLUME_POLL_SECONDS = 1.0
 PAIRING_FAILURE_LIMIT = 5
 PAIRING_BLOCK_SECONDS = 60.0
 log = logging.getLogger("multimice.link")
@@ -229,6 +230,8 @@ class _Handler(socketserver.BaseRequestHandler):
             self.server.clear_pairing_failures(address)
             last_frame = time.monotonic()
             next_heartbeat = last_frame + HEARTBEAT_SECONDS
+            next_volume_check = 0.0
+            last_volume = None
             log.info(json.dumps({"event": "phone_connected"}))
             self.server.on_status(True)
             while True:
@@ -238,6 +241,13 @@ class _Handler(socketserver.BaseRequestHandler):
                 if now >= next_heartbeat:
                     tls.sendall(encode(2))
                     next_heartbeat = now + HEARTBEAT_SECONDS
+                if now >= next_volume_check:
+                    next_volume_check = now + VOLUME_POLL_SECONDS
+                    if self.server.volume.available:
+                        current = self.server.volume.get()
+                        if current != last_volume:
+                            last_volume = current
+                            tls.sendall(encode(10, bytes([current[0] & 0xFF, 1 if current[1] else 0])))
                 try:
                     message = reader.receive()
                 except socket.timeout:
@@ -269,6 +279,7 @@ class _Handler(socketserver.BaseRequestHandler):
                     level, muted = payload[0], payload[1]
                     self.server.volume.set_level(level)
                     self.server.volume.set_mute(bool(muted))
+                    last_volume = None
                 elif kind == 6:
                     utterance_id = struct.unpack(">Q", payload[:8])[0]
                     with self.server._text_lock:
