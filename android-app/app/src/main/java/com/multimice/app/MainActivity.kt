@@ -421,7 +421,7 @@ private fun TrackpadContent(client: LanClient, connected: Boolean, volume: Int, 
             }
             VolumeStrip(Modifier.fillMaxHeight(), volume, muted, connected, onVolume)
         }
-        TextPill(onSend = { client.typeText(it) })
+        TextPill(connected = connected, onInsert = { client.typeText(it) }, onBackspace = { client.key(1) })
     }
 }
 
@@ -603,8 +603,9 @@ private fun VolumeStrip(modifier: Modifier, level: Int, muted: Boolean, connecte
 }
 
 @Composable
-private fun TextPill(onSend: (String) -> Unit) {
+private fun TextPill(connected: Boolean, onInsert: (String) -> Unit, onBackspace: () -> Unit) {
     var draft by remember { mutableStateOf("") }
+    LaunchedEffect(connected) { if (!connected) draft = "" }
     Row(
         Modifier
             .fillMaxWidth()
@@ -615,7 +616,19 @@ private fun TextPill(onSend: (String) -> Unit) {
     ) {
         OutlinedTextField(
             value = draft,
-            onValueChange = { draft = it },
+            onValueChange = { next ->
+                if (connected) {
+                    // Replace the changed tail, including IME corrections and deletions.
+                    var prefix = 0
+                    while (prefix < draft.length && prefix < next.length && draft[prefix] == next[prefix]) prefix++
+                    if (prefix > 0 && prefix < draft.length && Character.isHighSurrogate(draft[prefix - 1])) prefix--
+                    val removed = draft.codePointCount(prefix, draft.length)
+                    repeat(removed) { onBackspace() }
+                    if (prefix < next.length) onInsert(next.substring(prefix))
+                    draft = next
+                }
+            },
+            enabled = connected,
             placeholder = { Text("TEXT", color = MultimiceColors.Muted) },
             singleLine = true,
             modifier = Modifier.weight(1f),
@@ -627,18 +640,6 @@ private fun TextPill(onSend: (String) -> Unit) {
                 unfocusedBorderColor = Color.Transparent,
             ),
         )
-        ControlButton(
-            label = "SEND",
-            color = MultimiceColors.Slate,
-            textColor = MultimiceColors.Ink,
-            shape = RoundedCornerShape(50),
-            modifier = Modifier.height(48.dp),
-        ) {
-            if (draft.isNotEmpty()) {
-                onSend(draft)
-                draft = ""
-            }
-        }
     }
 }
 
