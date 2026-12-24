@@ -5,10 +5,8 @@ import struct
 VERSION = 1
 MAX_PAYLOAD = 65536
 HEADER = struct.Struct(">BBI")
-KINDS = {1, 2, 3, 4, 5, 6, 7, 8, 9}
-FIXED_LENGTH = {2: 0, 3: 4, 4: 2, 5: 1, 7: 1, 8: 8, 9: 1}
-
-
+KINDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+FIXED_LENGTH = {2: 0, 3: 4, 4: 2, 5: 1, 7: 1, 8: 8, 9: 1, 10: 2}
 class ProtocolError(ValueError):
     pass
 
