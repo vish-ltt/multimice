@@ -23,8 +23,11 @@ class CoreTests(unittest.TestCase):
             with self.assertRaises(ProtocolError): decode((fixtures / f"{name}.bin").read_bytes())
     def test_edge(self):
         edge = EdgeHandoff(100)
-        self.assertEqual(edge.update(99), "phone")
-        self.assertEqual(edge.update(50), "laptop")
+        self.assertEqual(edge.update(99), "laptop")
+        self.assertEqual(edge.update(99, phone_connected=True), "phone")
+        self.assertEqual(edge.update(50, phone_connected=True), "laptop")
+        self.assertEqual(edge.update(99, phone_connected=True), "phone")
+        self.assertEqual(edge.update(99, phone_connected=False), "laptop")
     def test_filter_reference(self):
         f = OneEuro(min_cutoff=1, beta=0, derivative_cutoff=1)
         self.assertEqual(f.filter(0, 0), 0)
