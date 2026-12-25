@@ -30,3 +30,7 @@ Launch Multimice on your Windows computer and install the Android app on your ph
 Once connected, you can move the cursor, adjust volume, type in real time, and access keyboard controls directly from your phone.
 
 **Multimice — Your Phone. Your Mouse. Your Ultimate Control.**
+
+## License
+
+Multimice is free software licensed under the [GNU General Public License v3.0](LICENSE).
